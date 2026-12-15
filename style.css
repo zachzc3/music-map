@@ -53,3 +53,6 @@ a{color:inherit;text-underline-offset:3px}
  header{gap:8px;padding:10px 12px}nav{order:3;width:100%}nav button{flex:1;padding:6px 4px}.find{order:2;flex:1 1 100%;max-width:none}h1{flex:1}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:500;min-height:32px}
+#drop{border:2px dashed var(--line);border-radius:10px;padding:16px;margin:8px 0}#drop.over{border-color:var(--ink);background:var(--card)}#drop label{display:block;margin-bottom:8px;cursor:pointer}#files{border:0;padding:0;width:100%}
+.rows button.r:disabled{cursor:default;background:none}.song{display:flex;align-items:center;gap:8px}.song a{font-size:14px;padding:10px 4px}

@@ -7,15 +7,50 @@ const big = m => m == null ? "n/a" : m >= 1000 ? (m / 1000).toFixed(m >= 99950 ?
 const FAMS = ["Pop", "Rock and metal", "Hip-hop", "R&B and soul", "Country and folk", "Electronic", "Latin", "Jazz, classical, score", "Other"];
 const SIZE = { total: "total streams", listeners: "monthly listeners", daily: "streams a day" };
 const cv = $("c"), ctx = cv.getContext("2d");
-const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", mine: false, sel: -1, hover: -1, chart: "total", small: false };
+const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", mine: false, sel: -1, hover: -1, chart: "total", small: false, tab: "recs", range: "" };
 let D, A, songs, adj = [], fans = [], cam = { map: null, time: null }, laneH = 1, W = 0, H = 0, col = {}, raf = 0, yLo, yHi, regionTag = [], audio = new Audio(), playing = null;
 let mine = new Map();
 try { mine = new Map(JSON.parse(localStorage.mapMine || "[]")); } catch { /* storage unavailable */ }
 const save = () => { try { localStorage.mapMine = JSON.stringify([...mine]); } catch { /* storage unavailable */ } };
 
+/* ---------- listening history: songs = { key: [title, artist, { "2026-07": plays }] } ---------- */
+let hist = null, histN = new Map(), histAll = new Map();
+try { hist = JSON.parse(localStorage.mapHist || "null"); } catch { /* storage unavailable */ }
+const has = sp => mine.has(sp) || (histAll.get(sp) || 0) >= 3;
+const monthOf = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+const playsIn = (m, range) => { let n = 0; for (const k in m) if (k.startsWith(range)) n += m[k]; return n; };
+function artistOf(name) { let i = byName(name); if (i < 0) for (const p of name.split(/,| & | x | feat\.? /i)) if ((i = byName(p)) >= 0) break; return i; }
+function countHist() {
+  histN = new Map(); histAll = new Map(); if (!hist) return;
+  const memo = new Map();
+  for (const [, a, m] of Object.values(hist.songs)) { if (!memo.has(a)) memo.set(a, artistOf(a)); const i = memo.get(a); if (i < 0) continue; const sp = A[i].sp; histAll.set(sp, (histAll.get(sp) || 0) + playsIn(m, "")); const n = playsIn(m, st.range); if (n) histN.set(sp, (histN.get(sp) || 0) + n); }
+}
+function saveHist() {
+  for (let min = 1; min < 6; min++) { try { const songs = min === 1 ? hist.songs : Object.fromEntries(Object.entries(hist.songs).filter(e => playsIn(e[1][2], "") >= min)); localStorage.mapHist = JSON.stringify({ ...hist, songs }); return min; } catch { /* full: drop the least played songs and retry */ } }
+  return 0;
+}
+async function importFiles(files) {
+  const out = $("imported"); out.textContent = "Reading…"; await new Promise(r => setTimeout(r, 30));
+  const { plays, names, notes } = await readListening([...files]), msg = []; let added = 0, again = 0;
+  if (plays.length) {
+    hist ||= { songs: {}, seen: [] };
+    const bounds = {}, batch = new Set(); // exports overlap, so skip any play inside a stretch of time already loaded from the same service
+    for (const [t, a, d, src] of plays) { const s = +d, b = bounds[src] ||= [s, s]; b[0] = Math.min(b[0], s); b[1] = Math.max(b[1], s);
+      const id = `${src}|${fold(t)}|${Math.floor(s / 60000)}`; if (batch.has(id)) { again++; continue; } batch.add(id); // the same play listed in two files
+      if (hist.seen.some(w => w[0] === src && s >= w[1] && s <= w[2])) { again++; continue; }
+      const e = hist.songs[fold(t) + "|" + fold(a)] ||= [t, a, {}], k = monthOf(d); e[2][k] = (e[2][k] || 0) + 1; added++; }
+    for (const src in bounds) hist.seen.push([src, ...bounds[src]]);
+    const kept = saveHist(); msg.push(`Added ${added.toLocaleString()} ${added === 1 ? "play" : "plays"}.`); if (again) msg.push(`Skipped ${again.toLocaleString()} from dates already loaded.`);
+    if (kept > 1) msg.push(`This browser's storage is nearly full, so songs played under ${kept} times will not be remembered next time.`); if (!kept) msg.push("This browser could not save it, so it will be gone when you close the page.");
+    st.tab = "songs"; st.range = "";
+  }
+  if (names.length) { let n = 0; for (const x of names) { const i = artistOf(x); if (i >= 0) { mine.set(A[i].sp, (mine.get(A[i].sp) || 0) + 1); n++; } } save(); msg.push(`Matched ${n} of ${names.length} songs to artists on the map.`); }
+  countHist(); refilter(); $("imported").textContent = [...msg, ...notes].join(" ") || "Nothing to read in that file."; $("imported").closest("details").open = true;
+}
+
 const val = a => a[st.size] || 0;
 const passes = a => st.fams.has(a.fam) && (!st.genre || a.genres.includes(+st.genre)) && (!st.country || a.country === st.country)
-  && ((st.y0 == null && st.y1 == null) || (a.start && a.start >= (st.y0 ?? 0) && a.start <= (st.y1 ?? 9999))) && (!st.mine || mine.has(a.sp));
+  && ((st.y0 == null && st.y1 == null) || (a.start && a.start >= (st.y0 ?? 0) && a.start <= (st.y1 ?? 9999))) && (!st.mine || has(a.sp));
 function refilter() {
   let n = 0; for (const a of A) n += a.on = passes(a);
   $("count").textContent = `${n.toLocaleString()} of ${A.length.toLocaleString()} artists`;
@@ -57,7 +92,7 @@ function paint() {
     ctx.globalAlpha = near && a.i !== focus && !near.has(a.i) ? .16 : 1; ctx.fillStyle = col.f[a.fam];
     ctx.beginPath(); ctx.arc(a.sx, a.sy, a.sr, 0, 7); ctx.fill();
     if (a.sr > 4) { ctx.strokeStyle = col.bg; ctx.stroke(); }
-    if (mine.has(a.sp) && a.sr > 3.4) { ctx.strokeStyle = col.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(a.sx, a.sy, a.sr + 1.5, 0, 7); ctx.stroke(); ctx.lineWidth = 1; }
+    if (has(a.sp) && a.sr > 3.4) { ctx.strokeStyle = col.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(a.sx, a.sy, a.sr + 1.5, 0, 7); ctx.stroke(); ctx.lineWidth = 1; }
   }
   ctx.globalAlpha = 1;
   if (near) {
@@ -197,19 +232,36 @@ function charts() {
   $("list").innerHTML = `<div class="in"><h2>Biggest artists</h2><p class="note">Follows the genre, year and country filters above. Spotify counts from Kworb, ${esc(D.asof)}.${k === "collabs" ? " Streams are for all the songs two artists share." : k === "linked" ? " Counts how many other artists on the map they share a song with." : ""}</p><div class="seg">${Object.entries(CH).map(([id, n]) => `<button data-ch="${id}" aria-pressed="${id === k}">${n}</button>`).join("")}</div><ul class="rows">${h || '<li class="sub">Nothing matches these filters.</li>'}</ul><p class="note">${D.about}</p></div>`;
 }
 function recs() {
-  const s = new Map(); for (const a of A) { const w = mine.get(a.sp); if (!w) continue; for (const [j, v] of a.sim) { if (mine.has(A[j].sp)) continue; const e = s.get(j) || { s: 0, why: [] }; const p = Math.sqrt(w) * v; e.s += p; e.why.push([p, a.name]); s.set(j, e); } }
+  const s = new Map(); for (const a of A) { const w = histN.size ? histN.get(a.sp) || 0 : mine.get(a.sp); if (!w) continue; for (const [j, v] of a.sim) { if (has(A[j].sp)) continue; const e = s.get(j) || { s: 0, why: [] }; const p = Math.sqrt(w) * v; e.s += p; e.why.push([p, a.name]); s.set(j, e); } }
   return [...s].map(([j, e]) => ({ a: A[j], s: e.s, why: e.why.sort((x, y) => y[0] - x[0]).slice(0, 3).map(x => x[1]) })).filter(r => r.a.on && (!st.small || (r.a.listeners || 0) < 8)).sort((x, y) => y.s - x.s);
 }
 function forYou() {
   const was = st.mine; if (was) { st.mine = false; for (const a of A) a.on = passes(a); } const l = recs().slice(0, 80); if (was) { st.mine = true; for (const a of A) a.on = passes(a); }
-  $("list").innerHTML = `<div class="in"><h2>For you</h2><p class="note">${mine.size ? `Based on ${mine.size} artists you marked. An artist ranks higher when fans of several of yours also play them.` : "Mark artists you like, or paste a list, and this page suggests who to try next."}</p>
-  <div class="seg"><button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button>${mine.size ? '<button id="wipe">Remove all my artists</button>' : ""}</div>
-  <details ${mine.size ? "" : "open"}><summary>Add artists from a list</summary><p class="note">One artist per line. The list stays in this browser.</p><textarea id="paste" aria-label="Artist names, one per line"></textarea><button id="addall">Add these artists</button><p class="sub" id="pasted" aria-live="polite"></p></details>
-  <ul class="rows">${l.map(r => row(r.a, "Because you like " + r.why.join(", "), r.a.listeners ? big(r.a.listeners) + " a month" : "", r.s / l[0].s)).join("")}</ul></div>`;
+  const songs = hist ? Object.values(hist.songs).map(([t, a, m]) => [t, a, playsIn(m, st.range)]).filter(x => x[2]) : [], months = hist ? [...new Set(Object.values(hist.songs).flatMap(x => Object.keys(x[2])))].sort().reverse() : [];
+  const total = songs.reduce((n, x) => n + x[2], 0), label = k => k.length === 4 ? k : new Date(k + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const years = [...new Set(months.map(k => k.slice(0, 4)))], tab = hist ? st.tab : "recs"; let body;
+  if (tab === "songs") { songs.sort((x, y) => y[2] - x[2]); body = songs.slice(0, 100).map(([t, a, n], k) => { const i = artistOf(a); return `<li class="song"><button class="r" ${i < 0 ? "disabled" : `data-a="${i}"`}><i class="dot" style="--c:var(--f${i < 0 ? 8 : A[i].fam})"></i><span class="n">${esc(t)}<small>${k + 1}. ${esc(a)}</small><i class="bar" style="--c:var(--f${i < 0 ? 8 : A[i].fam});width:${n / songs[0][2] * 100}%"></i></span><span class="v">${n} ${n === 1 ? "play" : "plays"}</span></button><a target="_blank" rel="noopener" aria-label="Find ${esc(t)} on YouTube Music" href="https://music.youtube.com/search?q=${encodeURIComponent(a === "Artist not listed" ? t : t + " " + a)}">Play</a></li>`; }).join(""); }
+  else if (tab === "artists") { const m = new Map(); for (const [, a, n] of songs) { if (a === "Artist not listed") continue; const i = artistOf(a), k = i < 0 ? a : i; const e = m.get(k) || [0, 0, a, i]; e[0] += n; e[1]++; m.set(k, e); } const r = [...m.values()].sort((x, y) => y[0] - x[0]).slice(0, 100); body = r.map(([n, c, a, i], k) => { const sub = `${k + 1}. ${c} ${c === 1 ? "song" : "songs"}`, v = n + (n === 1 ? " play" : " plays"); return i < 0 ? `<li><button class="r" disabled><i class="dot" style="--c:var(--f8)"></i><span class="n">${esc(a)}<small>${sub}</small><i class="bar" style="--c:var(--f8);width:${n / r[0][0] * 100}%"></i></span><span class="v">${v}</span></button></li>` : row(A[i], sub, v, n / r[0][0]); }).join(""); }
+  else body = l.map(r => row(r.a, "Because you like " + r.why.join(", "), r.a.listeners ? big(r.a.listeners) + " a month" : "", r.s / l[0].s)).join("");
+  const on = v => `aria-pressed="${tab === v}"`, open = $("load1")?.open ?? !(hist || mine.size);
+  $("list").innerHTML = `<div class="in"><h2>For you</h2><p class="note">${hist ? `${total.toLocaleString()} plays of ${songs.length.toLocaleString()} songs${st.range ? " in " + label(st.range) : ` from ${label(months.at(-1))} to ${label(months[0])}`}. Only you can see this: it stays in this browser.` : mine.size ? `Based on ${mine.size} artists you marked. An artist ranks higher when fans of several of yours also play them.` : "Load your listening history or add artists you like, and this page suggests who to try next."}</p>
+  ${hist ? `<div class="seg"><button data-tab="songs" ${on("songs")}>Most played songs</button><button data-tab="artists" ${on("artists")}>Most played artists</button><button data-tab="recs" ${on("recs")}>Suggestions</button><select id="range" aria-label="Time period"><option value="">All time</option>${years.map(y => `<option ${y === st.range ? "selected" : ""}>${y}</option>`).join("")}${months.slice(0, 24).map(k => `<option value="${k}" ${k === st.range ? "selected" : ""}>${label(k)}</option>`).join("")}</select></div>` : ""}
+  <details id="load1" ${open ? "open" : ""}><summary>Load your listening history</summary>
+   <div id="drop"><label for="files"><b>Choose files</b> or drop them here</label><input id="files" type="file" multiple accept=".zip,.json,.html,.csv"><p class="sub">They are read on your device and never uploaded.</p></div>
+   <p class="note"><b>YouTube Music:</b> go to <a target="_blank" rel="noopener" href="https://takeout.google.com/settings/takeout/custom/youtube">Google Takeout</a>, choose only <i>history</i> under YouTube, and load the zip it emails you. If your account deletes old history, load a new export every few months and this page adds it to the last one.</p>
+   <p class="note"><b>Spotify:</b> request your data on the <a target="_blank" rel="noopener" href="https://www.spotify.com/account/privacy/">privacy page</a>. Account data covers about the past year. Extended streaming history covers everything but takes longer to arrive.</p>
+   <p class="note"><b>Wrapped or Recap cards</b> are pictures, so type the artists they show into the list below.</p><p class="sub" id="imported" aria-live="polite"></p>${hist ? '<button id="forget">Forget my listening history</button>' : ""}</details>
+  <details id="load2"><summary>Add artists from a list</summary><p class="note">One artist per line. The list stays in this browser.</p><textarea id="paste" aria-label="Artist names, one per line"></textarea><button id="addall">Add these artists</button><p class="sub" id="pasted" aria-live="polite"></p>${mine.size ? '<button id="wipe">Remove all my artists</button>' : ""}</details>
+  ${tab === "recs" ? `<div class="seg"><button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button></div>` : ""}
+  <ul class="rows">${body || (hist || mine.size ? '<li class="sub">Nothing matches.</li>' : "")}</ul></div>`;
 }
+$("list").addEventListener("change", e => { if (e.target.id === "files") importFiles(e.target.files); else if (e.target.id === "range") { st.range = e.target.value; countHist(); forYou(); } });
+for (const t of ["dragover", "dragleave", "drop"]) $("list").addEventListener(t, e => { const d = e.target.closest?.("#drop"); if (!d) return; e.preventDefault(); d.classList.toggle("over", t === "dragover"); if (t === "drop") importFiles(e.dataTransfer.files); });
 $("list").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.a) go(+b.dataset.a); else if (b.dataset.ch) { st.chart = b.dataset.ch; charts(); } else if (b.id === "small") { st.small = !st.small; forYou(); }
+  else if (b.dataset.tab) { st.tab = b.dataset.tab; forYou(); }
+  else if (b.id === "forget") { if (confirm("Remove your listening history from this browser? Your export files are not touched.")) { hist = null; st.range = ""; try { localStorage.removeItem("mapHist"); } catch { /* storage unavailable */ } countHist(); refilter(); } }
   else if (b.id === "wipe") { if (confirm("Remove all your marked artists from this browser?")) { mine.clear(); save(); refilter(); } }
   else if (b.id === "addall") { const miss = []; let n = 0; for (const t of $("paste").value.split("\n").map(x => x.trim()).filter(Boolean)) { const i = byName(t); if (i < 0) miss.push(t); else { mine.set(A[i].sp, mine.get(A[i].sp) || 1); n++; } } save(); refilter(); $("pasted").textContent = `Added ${n}.` + (miss.length ? ` Not on the map: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? ` and ${miss.length - 20} more` : ""}.` : ""); $("pasted").closest("details").open = true; }
 });
@@ -236,7 +288,7 @@ for (const k of ["genre", "country", "size", "lines"]) $(k).onchange = e => { st
 for (const k of ["y0", "y1"]) $(k).onchange = e => { const v = parseInt(e.target.value, 10); st[k] = v || null; refilter(); };
 $("mine").onchange = e => { st.mine = e.target.checked; refilter(); };
 $("reset").onclick = () => { Object.assign(st, { fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", mine: false }); for (const k of ["y0", "y1", "genre", "country"]) $(k).value = ""; $("mine").checked = false; famsUI(); refilter(); };
-$("lucky").onclick = () => { const near = recs().slice(0, 300).map(r => r.a), l = near.length > 20 ? near : A.filter(a => a.on && !mine.has(a.sp) && a.sim.length); if (l.length) go(l[Math.floor(Math.random() * l.length)].i); };
+$("lucky").onclick = () => { const near = recs().slice(0, 300).map(r => r.a), l = near.length > 20 ? near : A.filter(a => a.on && !has(a.sp) && a.sim.length); if (l.length) go(l[Math.floor(Math.random() * l.length)].i); };
 let hit = 0;
 $("q").addEventListener("input", () => {
   const t = fold($("q").value), h = $("hits"); if (!t || !A) { h.hidden = true; $("q").setAttribute("aria-expanded", false); return; }
@@ -260,6 +312,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
   fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
   if (!mine.size) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
+  countHist(); if (hist) st.tab = "songs";
   yLo = 1940; yHi = new Date().getFullYear(); timeline(); theme();
   const cnt = (f) => { const m = new Map(); for (const a of A) for (const x of f(a)) if (x !== "" && x != null) m.set(x, (m.get(x) || 0) + 1); return [...m].filter(x => x[1] > 4); };
   $("genre").innerHTML = '<option value="">Any</option>' + cnt(a => a.genres).sort((p, q) => D.genres[p[0]].localeCompare(D.genres[q[0]])).map(([g, n]) => `<option value="${g}">${esc(D.genres[g])} (${n})</option>`).join("");
