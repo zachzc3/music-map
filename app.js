@@ -1,0 +1,274 @@
+"use strict";
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fold = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/&/g, "and").replace(/^the /, "").replace(/[^\p{L}\p{N}]+/gu, "");
+const big = m => m == null ? "n/a" : m >= 1000 ? (m / 1000).toFixed(m >= 99950 ? 0 : 1) + "B" : m >= 1 ? m.toFixed(m >= 100 ? 0 : 1) + "M" : Math.max(1, Math.round(m * 1000)) + "K";
+const FAMS = ["Pop", "Rock and metal", "Hip-hop", "R&B and soul", "Country and folk", "Electronic", "Latin", "Jazz, classical, score", "Other"];
+const SIZE = { total: "total streams", listeners: "monthly listeners", daily: "streams a day" };
+const cv = $("c"), ctx = cv.getContext("2d");
+const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", mine: false, sel: -1, hover: -1, chart: "total", small: false };
+let D, A, songs, adj = [], fans = [], cam = { map: null, time: null }, laneH = 1, W = 0, H = 0, col = {}, raf = 0, yLo, yHi, regionTag = [], audio = new Audio(), playing = null;
+let mine = new Map();
+try { mine = new Map(JSON.parse(localStorage.mapMine || "[]")); } catch { /* storage unavailable */ }
+const save = () => { try { localStorage.mapMine = JSON.stringify([...mine]); } catch { /* storage unavailable */ } };
+
+const val = a => a[st.size] || 0;
+const passes = a => st.fams.has(a.fam) && (!st.genre || a.genres.includes(+st.genre)) && (!st.country || a.country === st.country)
+  && ((st.y0 == null && st.y1 == null) || (a.start && a.start >= (st.y0 ?? 0) && a.start <= (st.y1 ?? 9999))) && (!st.mine || mine.has(a.sp));
+function refilter() {
+  let n = 0; for (const a of A) n += a.on = passes(a);
+  $("count").textContent = `${n.toLocaleString()} of ${A.length.toLocaleString()} artists`;
+  resize(); if (st.view === "charts") charts(); if (st.view === "you") forYou(); draw();
+}
+function resize() {
+  const top = Math.max(...A.map(val));
+  for (const a of A) a.r = 1.6 + 15 * Math.sqrt(val(a) / top);
+}
+
+/* ---------- canvas ---------- */
+function theme() {
+  const p = document.createElement("i"); document.body.append(p);
+  const g = v => { p.style.color = `var(--${v})`; return getComputedStyle(p).color; };
+  col = { bg: g("bg"), ink: g("ink"), mute: g("mute"), dim: g("dim"), line: g("line"), f: FAMS.map((_, i) => g("f" + i)) }; p.remove();
+}
+const XY = a => st.view === "time" ? [a.tx, a.ty] : [a.x, a.y];
+const shown = a => st.view !== "time" || a.start;
+function fit(only) {
+  if (st.view === "time") { const s = Math.min(4, Math.max(1, (yHi - yLo) * 10 * (H - 80) / (W - 60) / laneH)); for (const a of A) a.ty = a.ty0 * s; }
+  const l = A.filter(a => shown(a) && (!only || a.on)); if (!l.length) return;
+  const q = (k, p) => { const s = l.map(a => XY(a)[k]).sort((m, n) => m - n); return s[Math.floor((s.length - 1) * p)]; };
+  const x0 = q(0, .002), x1 = q(0, .998), y0 = q(1, .002), y1 = q(1, .998);
+  const k = Math.min((W - 60) / Math.max(x1 - x0, 20), (H - 70) / Math.max(y1 - y0, 20), 12);
+  cam[st.view] = { k, x: W / 2 - k * (x0 + x1) / 2, y: H / 2 - k * (y0 + y1) / 2 }; draw();
+}
+const scaleR = k => Math.min(2.6, Math.max(.45, Math.pow(k / cam.base, .55) * cam.baseR));
+const draw = () => { if (!raf) raf = requestAnimationFrame(paint); };
+function paint() {
+  raf = 0; const v = cam[st.view]; if (!v || !W) return;
+  const dpr = devicePixelRatio || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = col.bg; ctx.fillRect(0, 0, W, H);
+  const R = scaleR(v.k), focus = st.sel >= 0 ? st.sel : st.hover, near = focus >= 0 ? links(focus) : null;
+  if (st.view === "time") axes(v);
+  const pos = a => { const [x, y] = XY(a); a.sx = x * v.k + v.x; a.sy = y * v.k + v.y; a.sr = a.r * R; return a.sx > -40 && a.sx < W + 40 && a.sy > -40 && a.sy < H + 40; };
+  const vis = []; for (const a of A) if (shown(a) && pos(a)) vis.push(a);
+  for (const a of vis) if (!a.on) { ctx.fillStyle = col.dim; ctx.beginPath(); ctx.arc(a.sx, a.sy, Math.min(a.sr, 2), 0, 7); ctx.fill(); }
+  ctx.lineWidth = 1;
+  for (const a of vis) if (a.on) {
+    ctx.globalAlpha = near && a.i !== focus && !near.has(a.i) ? .16 : 1; ctx.fillStyle = col.f[a.fam];
+    ctx.beginPath(); ctx.arc(a.sx, a.sy, a.sr, 0, 7); ctx.fill();
+    if (a.sr > 4) { ctx.strokeStyle = col.bg; ctx.stroke(); }
+    if (mine.has(a.sp) && a.sr > 3.4) { ctx.strokeStyle = col.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(a.sx, a.sy, a.sr + 1.5, 0, 7); ctx.stroke(); ctx.lineWidth = 1; }
+  }
+  ctx.globalAlpha = 1;
+  if (near) {
+    const f = A[focus]; if (shown(f)) {
+      for (const [i, kind] of near) { const b = A[i]; if (!shown(b) || !b.on) continue; if (b.sx === undefined) pos(b);
+        ctx.strokeStyle = kind.col ? col.ink : col.mute; ctx.globalAlpha = kind.col ? .75 : .5; ctx.lineWidth = kind.col ? 1 + Math.min(4, Math.sqrt(kind.col[1]) / 2) : 1; ctx.setLineDash(kind.col ? [] : [3, 4]);
+        ctx.beginPath(); ctx.moveTo(f.sx, f.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke(); }
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      for (const i of [...near.keys(), focus]) { const b = A[i]; if (!shown(b) || (!b.on && i !== focus)) continue; ctx.fillStyle = col.f[b.fam]; ctx.beginPath(); ctx.arc(b.sx, b.sy, Math.max(b.sr, 3), 0, 7); ctx.fill(); }
+      ctx.strokeStyle = col.ink; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(f.sx, f.sy, Math.max(f.sr, 3) + 3, 0, 7); ctx.stroke();
+    }
+  }
+  labels(vis, near, focus, v);
+}
+function labels(vis, near, focus, v) {
+  const boxes = [], clash = b => boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round"; ctx.strokeStyle = col.bg;
+  const put = (t, x, y, s, w, c, force) => { ctx.font = `${w} ${s}px Archivo, system-ui, sans-serif`; const m = ctx.measureText(t).width / 2 + 3, b = [x - m, y - s * .6, x + m, y + s * .6];
+    if (!force && clash(b)) return; boxes.push(b); ctx.lineWidth = 4; ctx.strokeText(t, x, y); ctx.fillStyle = c; ctx.fillText(t, x, y); };
+  if (focus >= 0 && shown(A[focus])) put(A[focus].name, A[focus].sx, A[focus].sy - Math.max(A[focus].sr, 3) - 13, 17, 800, col.ink, 1);
+  if (st.view === "map" && !near && v.k < cam.base * 3.2) for (const r of D.regions) put(r.name, r.x * v.k + v.x, r.y * v.k + v.y, Math.max(14, Math.min(22, 9 + Math.sqrt(r.n) * .75)), 800, col.ink);
+  const pool = near ? [...near.keys()].map(i => A[i]).filter(a => a.on && shown(a)) : vis.filter(a => a.on);
+  pool.sort((a, b) => b.r - a.r); const cap = near ? 60 : Math.min(220, 26 + 22 * v.k / cam.base);
+  for (const a of pool.slice(0, cap)) { const inside = a.sr > 17 && a.name.length * 5.5 < a.sr * 2; put(a.name, a.sx, inside ? a.sy : a.sy + a.sr + 9, 13, 500, col.ink); }
+}
+function axes(v) {
+  ctx.strokeStyle = col.line; ctx.lineWidth = 1; ctx.fillStyle = col.mute; ctx.font = "500 13px Inter, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+  const step = v.k * 10 * 10 > 60 ? 10 : 20, every = v.k * 100 > 420 ? 1 : v.k * 100 > 260 ? 5 : step;
+  for (let y = Math.ceil(yLo / every) * every; y <= yHi; y += every) { const x = (y - 1950) * 10 * v.k + v.x; if (x < 0 || x > W) continue; ctx.beginPath(); ctx.moveTo(x, 26); ctx.lineTo(x, H); ctx.stroke(); ctx.fillText(y, x, 8); }
+}
+function links(i) {
+  const m = new Map();
+  if (st.lines !== "col") A[i].sim.forEach(([j, s]) => m.set(j, { sim: s }));
+  if (st.lines !== "sim") adj[i].slice(0, 40).forEach(e => m.set(e[0], { ...m.get(e[0]), col: e }));
+  return m;
+}
+function timeline() {
+  const lanes = FAMS.map((_, f) => A.filter(a => a.fam === f && a.start && a.start >= 1940)); let base = 0;
+  for (const a of A) if (a.start && a.start < 1940) a.tx = null;
+  lanes.forEach(l => {
+    l.sort((a, b) => (b.total || 0) - (a.total || 0)); const cells = new Map(); let top = 0;
+    for (const a of l) { const n = cells.get(a.start) || 0; cells.set(a.start, n + 1); const c = n % 3, row = Math.floor(n / 3); a.tx = (a.start - 1950) * 10 + (c - 1) * 3.1; a.ty = row; top = Math.max(top, row); }
+    for (const a of l) a.ty = base + (a.ty % 2 ? 1 : -1) * Math.ceil(a.ty / 2) * 3.3 + top * 1.65; base += top * 3.3 + 16;
+  });
+  for (const a of A) a.ty0 = a.ty; laneH = base;
+  for (const a of A) if (a.start && a.tx == null) { a.start0 = a.start; a.tx = (1940 - 1950) * 10; a.ty = 0; }
+}
+
+/* ---------- pointer ---------- */
+const pts = new Map(); let moved = 0, pinch = 0;
+const at = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+function pick(x, y) { let best = -1, bd = 1e9; for (const a of A) { if (!a.on || !shown(a)) continue; const d = Math.hypot(a.sx - x, a.sy - y) - a.sr; if (d < 7 && d < bd) { bd = d; best = a.i; } } return best; }
+function zoom(f, x, y) { const v = cam[st.view], k = Math.min(cam.base * 40, Math.max(cam.base * .5, v.k * f)); f = k / v.k; v.x = x - (x - v.x) * f; v.y = y - (y - v.y) * f; v.k = k; draw(); }
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, at(e)); moved = 0; pinch = 0; });
+cv.addEventListener("pointermove", e => {
+  if (!A) return; const p = at(e), o = pts.get(e.pointerId);
+  if (o) {
+    moved += Math.abs(p[0] - o[0]) + Math.abs(p[1] - o[1]); pts.set(e.pointerId, p); $("tip").hidden = true;
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; }
+    else { const v = cam[st.view]; v.x += p[0] - o[0]; v.y += p[1] - o[1]; draw(); } return;
+  }
+  if (e.pointerType === "touch") return;
+  const h = pick(...p), t = $("tip"); cv.classList.toggle("hot", h >= 0); t.hidden = h < 0;
+  if (h >= 0) { const a = A[h]; t.innerHTML = `<b>${esc(a.name)}</b>${esc([D.genres[a.genres[0]], a.start && "from " + a.start].filter(Boolean).join(", "))}<br>${big(val(a))} ${SIZE[st.size]}`;
+    t.style.left = Math.min(p[0] + 14, W - 230) + "px"; t.style.top = Math.min(p[1] + 14, H - 90) + "px"; }
+  if (h !== st.hover) { st.hover = h; draw(); }
+});
+const up = e => { const p = pts.get(e.pointerId); pts.delete(e.pointerId); pinch = 0; if (p && moved < 8 && e.type === "pointerup") { const h = pick(...p); h >= 0 ? select(h) : close(); } };
+cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+cv.addEventListener("pointerleave", () => { $("tip").hidden = true; if (st.hover >= 0) { st.hover = -1; draw(); } });
+cv.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0016), ...at(e)); }, { passive: false });
+cv.addEventListener("keydown", e => { const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (d) { e.preventDefault(); cam[st.view].x += d[0]; cam[st.view].y += d[1]; draw(); } else if (e.key === "+" || e.key === "=") zoom(1.4, W / 2, H / 2); else if (e.key === "-") zoom(.7, W / 2, H / 2); });
+$("zoom").addEventListener("click", e => { const z = e.target.dataset.z; if (z) +z ? zoom(+z, W / 2, H / 2) : fit(); });
+
+/* ---------- artist panel ---------- */
+const deezer = path => new Promise((ok, no) => { const n = "dz" + Math.random().toString(36).slice(2), s = document.createElement("script"); const end = f => v => { delete window[n]; s.remove(); f(v); };
+  window[n] = end(v => v.error ? no(v.error) : ok(v)); s.onerror = end(no); s.src = `https://api.deezer.com/${path}${path.includes("?") ? "&" : "?"}output=jsonp&callback=${n}`; document.head.append(s); });
+const row = (a, small, v, bar) => `<li><button class="r" data-a="${a.i}"><i class="dot" style="--c:var(--f${a.fam})"></i><span class="n">${esc(a.name)}<small>${esc(small)}</small>${bar == null ? "" : `<i class="bar" style="--c:var(--f${a.fam});width:${Math.max(1, bar * 100)}%"></i>`}</span><span class="v">${esc(v)}</span></button></li>`;
+function close() { st.sel = -1; $("panel").hidden = true; audio.pause(); history.replaceState(null, "", location.pathname + location.search); draw(); }
+function go(i) { if (st.view !== "map" && st.view !== "time") view("map"); select(i); centre(i); }
+function centre(i) { const a = A[i], v = cam[st.view]; if (!shown(a)) return view("map"), centre(i); measure(); v.k = Math.max(v.k, cam.base * 3); const [x, y] = XY(a); v.x = W / 2 - x * v.k; v.y = (innerWidth <= 860 ? H * .2 : H / 2) - y * v.k; draw(); }
+function select(i) {
+  st.sel = i; st.hover = -1; const a = A[i], p = $("panel"); audio.pause(); history.replaceState(null, "", "#" + a.sp);
+  const sim = a.sim.slice(0, 10).map(([j, s]) => row(A[j], D.genres[A[j].genres[0]] || FAMS[A[j].fam], Math.round(s) + "% match")).join("");
+  const gems = a.sim.map(([j]) => A[j]).filter(b => b.listeners && a.listeners && b.listeners < a.listeners / 3).sort((m, n) => m.listeners - n.listeners).slice(0, 4);
+  const co = adj[i].slice(0, 12).map(([j, n, m, t]) => row(A[j], t.join(", "), big(m))).join("");
+  p.innerHTML = `<div class="top"><div class="ph" style="--c:var(--f${a.fam})"></div><div><h2>${esc(a.name)}</h2><p class="sub">${esc([a.group ? "Group" : a.group === 0 ? "Solo artist" : "", a.country].filter(Boolean).join(", "))}</p><p class="sub">${a.start ? `Started around ${a.start}` : "Start year unknown"}${a.end ? `, ended ${a.end}` : ""}</p></div><button id="x" aria-label="Close">✕</button></div>
+  <div class="tags">${a.genres.map(g => `<button data-g="${g}">${esc(D.genres[g])}</button>`).join("")}</div>
+  <dl><div><dt>Total streams</dt><dd>${big(a.total)}</dd></div><div><dt>Monthly listeners</dt><dd>${big(a.listeners)}</dd></div><div><dt>Streams a day</dt><dd>${big(a.daily)}</dd></div></dl>
+  <div class="acts"><button id="star" aria-pressed="${mine.has(a.sp)}">${mine.has(a.sp) ? "In my artists" : "Add to my artists"}</button><a target="_blank" rel="noopener" href="https://music.youtube.com/search?q=${encodeURIComponent(a.name)}">YouTube Music</a><a target="_blank" rel="noopener" href="https://open.spotify.com/artist/${a.sp}">Spotify</a></div>
+  <h3>Biggest songs</h3><ul class="rows" id="songs"><li class="sub">Loading…</li></ul>
+  ${a.members?.length ? `<h3>Connected members and groups</h3><ul class="rows">${a.members.map(j => row(A[j], A[j].group ? "Group" : "Member", "")).join("")}</ul>` : ""}
+  <h3>Fans also play</h3><ul class="rows">${sim || '<li class="sub">Not enough listening data.</li>'}</ul>
+  ${gems.length ? `<h3>Similar but less famous</h3><ul class="rows">${gems.map(b => row(b, D.genres[b.genres[0]] || "", big(b.listeners) + " a month")).join("")}</ul>` : ""}
+  <h3>Songs together, by streams</h3><ul class="rows">${co || '<li class="sub">None found with artists on this map.</li>'}</ul>
+  <h3>How are they connected?</h3><input id="conn" list="names" placeholder="Another artist" aria-label="Connect to another artist"><div id="path"></div>`;
+  p.hidden = false; p.scrollTop = 0; measure(); draw();
+  songsFor(a);
+}
+async function songsFor(a) {
+  const el = $("songs"); songs ||= fetch("songs.json").then(r => r.json());
+  let list = []; try { list = (await songs)[a.sp] || []; } catch { songs = null; }
+  if (A[st.sel] !== a) return;
+  el.innerHTML = list.map(([t, m]) => `<li><button class="r" disabled data-t="${esc(fold(t.split(/[([]| - /)[0]))}"><span class="n">${esc(t)}</span><span class="v">${big(m)}</span></button></li>`).join("") || '<li class="sub">No song list.</li>';
+  if (!a.dz) return;
+  try {
+    const [info, top] = await Promise.all([deezer("artist/" + a.dz), deezer(`artist/${a.dz}/top?limit=50`)]); if (A[st.sel] !== a) return;
+    if (info.picture_medium) { const im = new Image(); im.alt = ""; im.onload = () => A[st.sel] === a && document.querySelector("#panel .ph")?.replaceWith(im); im.src = info.picture_medium; }
+    for (const b of el.querySelectorAll("button")) { const m = top.data.find(t => t.preview && fold(t.title_short) === b.dataset.t); if (!m) continue; b.disabled = false; b.dataset.p = m.preview; b.insertAdjacentHTML("afterbegin", '<span class="pl" aria-label="Play 30 seconds">▶</span>'); }
+  } catch { /* photos and previews are extras */ }
+}
+$("panel").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "x") close(); else if (b.dataset.a) go(+b.dataset.a);
+  else if (b.dataset.g) { $("genre").value = st.genre = b.dataset.g; refilter(); }
+  else if (b.id === "star") { const a = A[st.sel]; mine.has(a.sp) ? mine.delete(a.sp) : mine.set(a.sp, 1); save(); b.setAttribute("aria-pressed", mine.has(a.sp)); b.textContent = mine.has(a.sp) ? "In my artists" : "Add to my artists"; refilter(); }
+  else if (b.dataset.p) { const on = playing === b && !audio.paused; document.querySelectorAll(".pl").forEach(x => x.textContent = "▶"); if (on) return audio.pause(); audio.src = b.dataset.p; audio.play().catch(() => {}); playing = b; b.querySelector(".pl").textContent = "❚❚"; }
+});
+audio.addEventListener("ended", () => document.querySelectorAll(".pl").forEach(x => x.textContent = "▶"));
+$("panel").addEventListener("change", e => {
+  if (e.target.id !== "conn") return; const t = byName(e.target.value), out = $("path"); if (t < 0) { out.innerHTML = '<p class="sub">That artist is not on the map.</p>'; return; }
+  const walk = next => { const prev = new Map([[st.sel, null]]), q = [st.sel]; while (q.length && !prev.has(t)) { const i = q.shift(); for (const [j, why] of next(i)) if (!prev.has(j)) { prev.set(j, [i, why]); q.push(j); } } return prev.has(t) && prev; };
+  const byCollab = i => adj[i].map(e => [e[0], "made " + e[3][0]]);
+  let prev = walk(byCollab), how = "through songs they made together";
+  if (!prev) { prev = walk(i => [...byCollab(i), ...fans[i].map(j => [j, "shared fans"])]); how = "through songs and shared fans"; }
+  if (!prev) { out.innerHTML = '<p class="sub">Nothing on this map links these two.</p>'; return; }
+  const steps = []; let i = t; while (prev.get(i)) { const [f, why] = prev.get(i); steps.unshift([i, why]); i = f; }
+  out.innerHTML = `<div class="path"><b>${steps.length} ${steps.length === 1 ? "step" : "steps"}, ${how}</b><span>${esc(A[st.sel].name)}</span>${steps.map(([j, s]) => `<small>${esc(s)}</small><button data-a="${j}">${esc(A[j].name)}</button>`).join("")}</div>`;
+});
+
+/* ---------- lists ---------- */
+const CH = { total: "Total streams", listeners: "Monthly listeners", daily: "Streams a day", collabs: "Biggest collabs", linked: "Most connected" };
+function charts() {
+  const on = A.filter(a => a.on), k = st.chart; let h;
+  if (k === "collabs") { const l = D.collabs.filter(c => A[c[0]].on && A[c[1]].on).slice(0, 100), m = l[0]?.[3]; h = l.map(([i, j, n, s, t]) => row(A[i], `with ${A[j].name}: ${t.join(", ")}`, big(s), s / m)).join(""); }
+  else { const f = k === "linked" ? a => adj[a.i].length : a => a[k] || 0, l = on.sort((a, b) => f(b) - f(a)).slice(0, 100).filter(f), m = l.length && f(l[0]); h = l.map((a, n) => row(a, `${n + 1}. ${[D.genres[a.genres[0]], a.start].filter(Boolean).join(", ")}`, k === "linked" ? f(a) + " artists" : big(f(a)), f(a) / m)).join(""); }
+  $("list").innerHTML = `<div class="in"><h2>Biggest artists</h2><p class="note">Follows the genre, year and country filters above. Spotify counts from Kworb, ${esc(D.asof)}.${k === "collabs" ? " Streams are for all the songs two artists share." : k === "linked" ? " Counts how many other artists on the map they share a song with." : ""}</p><div class="seg">${Object.entries(CH).map(([id, n]) => `<button data-ch="${id}" aria-pressed="${id === k}">${n}</button>`).join("")}</div><ul class="rows">${h || '<li class="sub">Nothing matches these filters.</li>'}</ul><p class="note">${D.about}</p></div>`;
+}
+function recs() {
+  const s = new Map(); for (const a of A) { const w = mine.get(a.sp); if (!w) continue; for (const [j, v] of a.sim) { if (mine.has(A[j].sp)) continue; const e = s.get(j) || { s: 0, why: [] }; const p = Math.sqrt(w) * v; e.s += p; e.why.push([p, a.name]); s.set(j, e); } }
+  return [...s].map(([j, e]) => ({ a: A[j], s: e.s, why: e.why.sort((x, y) => y[0] - x[0]).slice(0, 3).map(x => x[1]) })).filter(r => r.a.on && (!st.small || (r.a.listeners || 0) < 8)).sort((x, y) => y.s - x.s);
+}
+function forYou() {
+  const was = st.mine; if (was) { st.mine = false; for (const a of A) a.on = passes(a); } const l = recs().slice(0, 80); if (was) { st.mine = true; for (const a of A) a.on = passes(a); }
+  $("list").innerHTML = `<div class="in"><h2>For you</h2><p class="note">${mine.size ? `Based on ${mine.size} artists you marked. An artist ranks higher when fans of several of yours also play them.` : "Mark artists you like, or paste a list, and this page suggests who to try next."}</p>
+  <div class="seg"><button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button>${mine.size ? '<button id="wipe">Remove all my artists</button>' : ""}</div>
+  <details ${mine.size ? "" : "open"}><summary>Add artists from a list</summary><p class="note">One artist per line. The list stays in this browser.</p><textarea id="paste" aria-label="Artist names, one per line"></textarea><button id="addall">Add these artists</button><p class="sub" id="pasted" aria-live="polite"></p></details>
+  <ul class="rows">${l.map(r => row(r.a, "Because you like " + r.why.join(", "), r.a.listeners ? big(r.a.listeners) + " a month" : "", r.s / l[0].s)).join("")}</ul></div>`;
+}
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.a) go(+b.dataset.a); else if (b.dataset.ch) { st.chart = b.dataset.ch; charts(); } else if (b.id === "small") { st.small = !st.small; forYou(); }
+  else if (b.id === "wipe") { if (confirm("Remove all your marked artists from this browser?")) { mine.clear(); save(); refilter(); } }
+  else if (b.id === "addall") { const miss = []; let n = 0; for (const t of $("paste").value.split("\n").map(x => x.trim()).filter(Boolean)) { const i = byName(t); if (i < 0) miss.push(t); else { mine.set(A[i].sp, mine.get(A[i].sp) || 1); n++; } } save(); refilter(); $("pasted").textContent = `Added ${n}.` + (miss.length ? ` Not on the map: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? ` and ${miss.length - 20} more` : ""}.` : ""); $("pasted").closest("details").open = true; }
+});
+
+/* ---------- controls ---------- */
+let index; const byName = t => index.get(fold(t)) ?? -1;
+function measure() { const b = $("stage").getBoundingClientRect(); if (!b.width) return; const dpr = devicePixelRatio || 1; if (W !== b.width || H !== b.height || cv.width !== Math.round(b.width * dpr)) { W = b.width; H = b.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); } }
+function view(v) {
+  st.view = v; const canvas = v === "map" || v === "time"; $("stage").hidden = !canvas; $("list").hidden = canvas;
+  document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v));
+  if (!canvas) { $("panel").hidden = true; st.sel = -1; audio.pause(); v === "charts" ? charts() : forYou(); $("list").scrollTop = 0; return; }
+  measure(); if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k; draw();
+}
+document.querySelector("nav").addEventListener("click", e => e.target.dataset.v && view(e.target.dataset.v));
+$("ftoggle").onclick = () => { const o = $("filters").classList.toggle("open"); $("ftoggle").setAttribute("aria-expanded", o); };
+$("fams").innerHTML = FAMS.map((f, i) => `<button data-f="${i}" aria-pressed="true"><i class="dot" style="--c:var(--f${i})"></i>${esc(f)}</button>`).join("");
+$("fams").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return; const f = +b.dataset.f;
+  if (st.fams.size === FAMS.length) st.fams = new Set([f]); else st.fams.has(f) ? st.fams.delete(f) : st.fams.add(f);
+  if (!st.fams.size) st.fams = new Set(FAMS.keys()); famsUI(); refilter();
+});
+const famsUI = () => document.querySelectorAll("#fams button").forEach(b => b.setAttribute("aria-pressed", st.fams.has(+b.dataset.f)));
+for (const k of ["genre", "country", "size", "lines"]) $(k).onchange = e => { st[k] = e.target.value; refilter(); };
+for (const k of ["y0", "y1"]) $(k).onchange = e => { const v = parseInt(e.target.value, 10); st[k] = v || null; refilter(); };
+$("mine").onchange = e => { st.mine = e.target.checked; refilter(); };
+$("reset").onclick = () => { Object.assign(st, { fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", mine: false }); for (const k of ["y0", "y1", "genre", "country"]) $(k).value = ""; $("mine").checked = false; famsUI(); refilter(); };
+$("lucky").onclick = () => { const near = recs().slice(0, 300).map(r => r.a), l = near.length > 20 ? near : A.filter(a => a.on && !mine.has(a.sp) && a.sim.length); if (l.length) go(l[Math.floor(Math.random() * l.length)].i); };
+let hit = 0;
+$("q").addEventListener("input", () => {
+  const t = fold($("q").value), h = $("hits"); if (!t || !A) { h.hidden = true; $("q").setAttribute("aria-expanded", false); return; }
+  const l = A.filter(a => a.key.includes(t)).sort((a, b) => (b.key === t) - (a.key === t) || b.key.startsWith(t) - a.key.startsWith(t) || (b.total || 0) - (a.total || 0)).slice(0, 10); hit = 0;
+  h.innerHTML = l.map((a, n) => `<li role="option" aria-selected="${!n}" data-a="${a.i}">${esc(a.name)}<span>${esc(D.genres[a.genres[0]] || "")}</span></li>`).join("") || "<li>No artist by that name</li>"; h.hidden = false; $("q").setAttribute("aria-expanded", true);
+});
+$("q").addEventListener("keydown", e => {
+  const l = [...$("hits").querySelectorAll("[data-a]")]; if (e.key === "Escape") return $("hits").hidden = true; if (!l.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); hit = (hit + (e.key === "ArrowDown" ? 1 : -1) + l.length) % l.length; l.forEach((x, n) => x.setAttribute("aria-selected", n === hit)); l[hit].scrollIntoView({ block: "nearest" }); }
+  if (e.key === "Enter") l[hit]?.click();
+});
+$("hits").addEventListener("click", e => { const l = e.target.closest("[data-a]"); if (!l) return; $("hits").hidden = true; $("q").value = ""; go(+l.dataset.a); });
+document.addEventListener("click", e => { if (!e.target.closest(".find")) $("hits").hidden = true; });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 0) close(); });
+
+/* ---------- start ---------- */
+(async () => {
+  try { D = await (await fetch("data.json")).json(); } catch { $("load").textContent = "The map data did not load. Reload the page to try again."; return; }
+  const K = D.cols; A = D.artists.map((r, i) => { const a = { i }; K.forEach((k, n) => a[k] = r[n]); a.key = fold(a.name); return a; });
+  index = new Map(); for (const a of [...A].sort((p, q) => (p.total || 0) - (q.total || 0))) index.set(a.key, a.i);
+  adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
+  fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
+  if (!mine.size) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
+  yLo = 1940; yHi = new Date().getFullYear(); timeline(); theme();
+  const cnt = (f) => { const m = new Map(); for (const a of A) for (const x of f(a)) if (x !== "" && x != null) m.set(x, (m.get(x) || 0) + 1); return [...m].filter(x => x[1] > 4); };
+  $("genre").innerHTML = '<option value="">Any</option>' + cnt(a => a.genres).sort((p, q) => D.genres[p[0]].localeCompare(D.genres[q[0]])).map(([g, n]) => `<option value="${g}">${esc(D.genres[g])} (${n})</option>`).join("");
+  $("country").innerHTML = '<option value="">Anywhere</option>' + cnt(a => [a.country]).sort((p, q) => q[1] - p[1]).map(([c, n]) => `<option value="${esc(c)}">${esc(c)} (${n})</option>`).join("");
+  const dl = document.createElement("datalist"); dl.id = "names"; dl.innerHTML = A.slice().sort((p, q) => (q.total || 0) - (p.total || 0)).map(a => `<option value="${esc(a.name)}">`).join(""); document.body.append(dl);
+  $("load").hidden = true; measure(); cam.baseR = Math.min(1, Math.max(.5, Math.min(W, H) / 800)); cam.base = 1; refilter(); fit(); view("map");
+  const ro = new ResizeObserver(() => { const w = W, h = H; measure(); if (st.view === "map" || st.view === "time") { const v = cam[st.view]; v.x += (W - w) / 2; v.y += (H - h) / 2; paint(); } }); ro.observe($("stage"));
+  const re = () => { theme(); draw(); }; matchMedia("(prefers-color-scheme:dark)").addEventListener("change", re);
+  document.fonts?.ready.then(draw);
+  const fromHash = () => { const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
+})();
+}
