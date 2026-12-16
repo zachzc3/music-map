@@ -266,14 +266,17 @@ $("list").addEventListener("click", e => {
   else if (b.id === "addall") { const miss = []; let n = 0; for (const t of $("paste").value.split("\n").map(x => x.trim()).filter(Boolean)) { const i = byName(t); if (i < 0) miss.push(t); else { mine.set(A[i].sp, mine.get(A[i].sp) || 1); n++; } } save(); refilter(); $("pasted").textContent = `Added ${n}.` + (miss.length ? ` Not on the map: ${miss.slice(0, 20).join(", ")}${miss.length > 20 ? ` and ${miss.length - 20} more` : ""}.` : ""); $("pasted").closest("details").open = true; }
 });
 
+/* ---------- world ---------- */
+const world = makeWorld({ el: $("list"), esc, big, fold, row, go: i => go(i), artists: () => A });
+
 /* ---------- controls ---------- */
 let index; const byName = t => index.get(fold(t)) ?? -1;
 function measure() { const b = $("stage").getBoundingClientRect(); if (!b.width) return; const dpr = devicePixelRatio || 1; if (W !== b.width || H !== b.height || cv.width !== Math.round(b.width * dpr)) { W = b.width; H = b.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); } }
 function view(v) {
-  st.view = v; const canvas = v === "map" || v === "time"; $("stage").hidden = !canvas; $("list").hidden = canvas;
+  st.view = v; const canvas = v === "map" || v === "time"; document.body.classList.toggle("nofilter", v === "world"); $("stage").hidden = !canvas; $("list").hidden = canvas;
   document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v));
-  if (!canvas) { $("panel").hidden = true; st.sel = -1; audio.pause(); v === "charts" ? charts() : forYou(); $("list").scrollTop = 0; return; }
-  measure(); if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k; draw();
+  if (!canvas) { $("panel").hidden = true; st.sel = -1; audio.pause(); if (v === "world") world.show(); else { world.leave(); v === "charts" ? charts() : forYou(); } $("list").scrollTop = 0; return; }
+  world.leave(); measure(); if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k; draw();
 }
 document.querySelector("nav").addEventListener("click", e => e.target.dataset.v && view(e.target.dataset.v));
 $("ftoggle").onclick = () => { const o = $("filters").classList.toggle("open"); $("ftoggle").setAttribute("aria-expanded", o); };
@@ -306,8 +309,11 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
 
 /* ---------- start ---------- */
 (async () => {
+  const worldFiles = Promise.all(["world.json", "waves.json"].map(f => fetch(f).then(r => r.json()))).catch(() => null);
   try { D = await (await fetch("data.json")).json(); } catch { $("load").textContent = "The map data did not load. Reload the page to try again."; return; }
   const K = D.cols; A = D.artists.map((r, i) => { const a = { i }; K.forEach((k, n) => a[k] = r[n]); a.key = fold(a.name); return a; });
+  const places = world.load(await worldFiles); document.querySelector('nav [data-v="world"]').hidden = !places;
+  if (places) for (const a of A) if (a.country in places.alias) a.country = places.alias[a.country]; // some sources give a city instead of a country
   index = new Map(); for (const a of [...A].sort((p, q) => (p.total || 0) - (q.total || 0))) index.set(a.key, a.i);
   adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
   fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
@@ -322,6 +328,6 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   const ro = new ResizeObserver(() => { const w = W, h = H; measure(); if (st.view === "map" || st.view === "time") { const v = cam[st.view]; v.x += (W - w) / 2; v.y += (H - h) / 2; paint(); } }); ro.observe($("stage"));
   const re = () => { theme(); draw(); }; matchMedia("(prefers-color-scheme:dark)").addEventListener("change", re);
   document.fonts?.ready.then(draw);
-  const fromHash = () => { const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
+  const fromHash = () => { if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
 })();
 }

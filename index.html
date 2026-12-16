@@ -14,7 +14,7 @@
 <header>
   <h1>Music Map</h1>
   <nav aria-label="Views">
-    <button data-v="map" aria-pressed="true">Map</button><button data-v="time" aria-pressed="false">Timeline</button><button data-v="charts" aria-pressed="false">Biggest</button><button data-v="you" aria-pressed="false">For you</button>
+    <button data-v="map" aria-pressed="true">Map</button><button data-v="time" aria-pressed="false">Timeline</button><button data-v="world" aria-pressed="false">World</button><button data-v="charts" aria-pressed="false">Biggest</button><button data-v="you" aria-pressed="false">For you</button>
   </nav>
   <div class="find"><input id="q" type="search" placeholder="Find an artist" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hits" aria-label="Find an artist"><ul id="hits" role="listbox" hidden></ul></div>
   <button id="lucky">Surprise me</button>
@@ -39,6 +39,7 @@
   <aside id="panel" hidden aria-label="Artist details"></aside>
 </main>
 <script src="listening.js"></script>
+<script src="world.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
