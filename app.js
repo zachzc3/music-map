@@ -317,7 +317,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   index = new Map(); for (const a of [...A].sort((p, q) => (p.total || 0) - (q.total || 0))) index.set(a.key, a.i);
   adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
   fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
-  if (!mine.size) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
+  if (!mine.size && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
   countHist(); if (hist) st.tab = "songs";
   yLo = 1940; yHi = new Date().getFullYear(); timeline(); theme();
   const cnt = (f) => { const m = new Map(); for (const a of A) for (const x of f(a)) if (x !== "" && x != null) m.set(x, (m.get(x) || 0) + 1); return [...m].filter(x => x[1] > 4); };
