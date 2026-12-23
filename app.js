@@ -252,8 +252,9 @@ function forYou() {
    <p class="note"><b>Spotify:</b> request your data on the <a target="_blank" rel="noopener" href="https://www.spotify.com/account/privacy/">privacy page</a>. Account data covers about the past year. Extended streaming history covers everything but takes longer to arrive.</p>
    <p class="note"><b>Wrapped or Recap cards</b> are pictures, so type the artists they show into the list below.</p><p class="sub" id="imported" aria-live="polite"></p>${hist ? '<button id="forget">Forget my listening history</button>' : ""}</details>
   <details id="load2"><summary>Add artists from a list</summary><p class="note">One artist per line. The list stays in this browser.</p><textarea id="paste" aria-label="Artist names, one per line"></textarea><button id="addall">Add these artists</button><p class="sub" id="pasted" aria-live="polite"></p>${mine.size ? '<button id="wipe">Remove all my artists</button>' : ""}</details>
-  ${tab === "recs" ? `<div class="seg"><button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button></div>` : ""}
+  ${tab === "recs" ? `<div class="seg">${l.length?'<button id="shareRecs">Share top suggestions</button>':''}<button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button></div>` : ""}
   <ul class="rows">${body || (hist || mine.size ? '<li class="sub">Nothing matches.</li>' : "")}</ul></div>`;
+  if ($("shareRecs")) $("shareRecs").onclick = () => window.shareProject("Music Map", "My Music Map discoveries: " + l.slice(0,5).map(r => r.a.name).join(", "));
 }
 $("list").addEventListener("change", e => { if (e.target.id === "files") importFiles(e.target.files); else if (e.target.id === "range") { st.range = e.target.value; countHist(); forYou(); } });
 for (const t of ["dragover", "dragleave", "drop"]) $("list").addEventListener(t, e => { const d = e.target.closest?.("#drop"); if (!d) return; e.preventDefault(); d.classList.toggle("over", t === "dragover"); if (t === "drop") importFiles(e.dataTransfer.files); });
