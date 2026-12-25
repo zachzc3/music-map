@@ -71,6 +71,7 @@ function theme() {
 const CANVAS = ["map", "collab", "time"];
 const XY = a => st.view === "time" ? [a.tx, a.ty] : st.view === "collab" ? [a.cx, a.cy] : [a.x, a.y];
 const shown = a => st.view === "time" ? a.start : st.view === "collab" ? a.cx != null && a.most >= st.together : true;
+let path = null, game = null, line = null, lines = []; // chain drawn on the map, link game, pairing under the pointer, pairings on screen
 let pairs = []; // collabs, most songs together first
 const drawn = c => c[2] >= st.together && A[c[0]].on && A[c[1]].on;
 function fit(only) {
@@ -84,9 +85,10 @@ function fit(only) {
 const scaleR = k => Math.min(2.6, Math.max(.45, Math.pow(k / cam.base, .55) * cam.baseR));
 const draw = () => { if (!raf) raf = requestAnimationFrame(paint); };
 function paint() {
-  raf = 0; const v = cam[st.view]; if (!v || !W) return;
+  raf = 0; $("play").hidden = !!game; const v = cam[st.view]; if (!v || !W) return;
   const dpr = devicePixelRatio || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = col.bg; ctx.fillRect(0, 0, W, H);
-  const R = scaleR(v.k), focus = st.sel >= 0 ? st.sel : st.hover, near = focus >= 0 ? links(focus) : null;
+  const R = scaleR(v.k), focus = st.sel >= 0 ? st.sel : st.hover, near = path && !game ? new Map(path.map(i => [i, {}])) : focus >= 0 ? links(focus) : null;
+  if (game) for (const i of [...game.trail, game.to]) if (!near.has(i)) near.set(i, {});
   if (st.view === "time") axes(v);
   const pos = a => { const [x, y] = XY(a); a.sx = x * v.k + v.x; a.sy = y * v.k + v.y; a.sr = a.r * R * (st.view === "collab" ? .62 : 1); return a.sx > -40 && a.sx < W + 40 && a.sy > -40 && a.sy < H + 40; };
   const vis = []; for (const a of A) if (shown(a) && pos(a)) vis.push(a);
@@ -102,7 +104,7 @@ function paint() {
   ctx.globalAlpha = 1;
   if (near) {
     const f = A[focus]; if (shown(f)) {
-      for (const [i, kind] of near) { const b = A[i]; if (!shown(b) || !b.on) continue; if (b.sx === undefined) pos(b);
+      for (const [i, kind] of near) { const b = A[i]; if (!shown(b) || !b.on || !(kind.col || kind.sim)) continue; if (b.sx === undefined) pos(b);
         ctx.strokeStyle = kind.col ? col.ink : col.mute; ctx.globalAlpha = kind.col ? .75 : .5; ctx.lineWidth = kind.col ? 1 + Math.min(4, Math.sqrt(kind.col[1]) / 2) : 1; ctx.setLineDash(kind.col ? [] : [3, 4]);
         ctx.beginPath(); ctx.moveTo(f.sx, f.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke(); }
       ctx.setLineDash([]); ctx.globalAlpha = 1;
@@ -110,15 +112,23 @@ function paint() {
       ctx.strokeStyle = col.ink; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(f.sx, f.sy, Math.max(f.sr, 3) + 3, 0, 7); ctx.stroke();
     }
   }
+  if (line) stroke(line[0], line[1], 4);
+  const chain = game ? game.trail : path; if (chain) for (let n = 1; n < chain.length; n++) stroke(chain[n - 1], chain[n], 5);
+  if (game) { const t = A[game.to]; ctx.strokeStyle = col.f[1]; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(t.sx, t.sy, Math.max(t.sr, 3) + 6, 0, 7); ctx.stroke(); }
   labels(vis, near, focus, v);
+}
+function stroke(i, j, w) {
+  const a = A[i], b = A[j]; if (!shown(a) || !shown(b)) return;
+  ctx.strokeStyle = col.ink; ctx.lineWidth = w; ctx.setLineDash(adj[i].some(e => e[0] === j) ? [] : [8, 7]); ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke(); ctx.setLineDash([]);
+  for (const x of [a, b]) { ctx.fillStyle = col.f[x.fam]; ctx.beginPath(); ctx.arc(x.sx, x.sy, Math.max(x.sr, 5), 0, 7); ctx.fill(); ctx.strokeStyle = col.ink; ctx.lineWidth = 2; ctx.stroke(); }
 }
 /* Every pairing as a line: coloured when both artists share a genre family, thicker for more songs. Zoomed out, only the strongest are drawn. */
 function web(v, faint) {
-  const cap = 7000 * Math.max(1, v.k / cam.base) ** 1.5, groups = new Map(); let n = 0;
+  const cap = 7000 * Math.max(1, v.k / cam.base) ** 1.5, groups = new Map(); let n = 0; lines = [];
   for (const c of pairs) {
     if (c[2] < st.together || n >= cap) break; if (!drawn(c)) continue; n++; const a = A[c[0]], b = A[c[1]];
     if (Math.max(a.sx, b.sx) < 0 || Math.min(a.sx, b.sx) > W || Math.max(a.sy, b.sy) < 0 || Math.min(a.sy, b.sy) > H) continue;
-    const w = c[2] >= 10 ? 2 : c[2] >= 3 ? 1 : 0, id = (a.fam === b.fam ? a.fam : 9) * 3 + w; let p = groups.get(id); if (!p) groups.set(id, p = new Path2D()); p.moveTo(a.sx, a.sy); p.lineTo(b.sx, b.sy);
+    lines.push(c); const w = c[2] >= 10 ? 2 : c[2] >= 3 ? 1 : 0, id = (a.fam === b.fam ? a.fam : 9) * 3 + w; let p = groups.get(id); if (!p) groups.set(id, p = new Path2D()); p.moveTo(a.sx, a.sy); p.lineTo(b.sx, b.sy);
   }
   for (const [id, p] of groups) { const w = id % 3, f = Math.floor(id / 3); ctx.strokeStyle = f === 9 ? col.mute : col.f[f]; ctx.lineWidth = [.6, 1, 2][w]; ctx.globalAlpha = [.2, .32, .55][w] * (faint ? .25 : 1); ctx.stroke(p); }
   ctx.globalAlpha = 1;
@@ -130,8 +140,8 @@ function labels(vis, near, focus, v) {
     if (!force && clash(b)) return; boxes.push(b); ctx.lineWidth = 4; ctx.strokeText(t, x, y); ctx.fillStyle = c; ctx.fillText(t, x, y); };
   if (focus >= 0 && shown(A[focus])) put(A[focus].name, A[focus].sx, A[focus].sy - Math.max(A[focus].sr, 3) - 13, 17, 800, col.ink, 1);
   if (st.view !== "time" && !near && v.k < cam.base * 3.2) for (const r of st.view === "collab" ? D.cregions : D.regions) put(r.name, r.x * v.k + v.x, r.y * v.k + v.y, Math.max(14, Math.min(22, 9 + Math.sqrt(r.n) * .75)), 800, col.ink);
-  const pool = near ? [...near.keys()].map(i => A[i]).filter(a => a.on && shown(a)) : vis.filter(a => a.on);
-  pool.sort((a, b) => b.r - a.r); const cap = near ? 60 : Math.min(220, 26 + 22 * v.k / cam.base);
+  const pool = near ? [...near.keys()].map(i => A[i]).filter(a => a.i !== focus && a.on && shown(a)) : vis.filter(a => a.on);
+  pool.sort((a, b) => b.r - a.r); if (path || game) { const first = new Set(game ? [game.to, ...game.trail] : path); pool.sort((a, b) => first.has(b.i) - first.has(a.i)); } const cap = near ? 60 : Math.min(220, 26 + 22 * v.k / cam.base);
   for (const a of pool.slice(0, cap)) { const inside = a.sr > 17 && a.name.length * 5.5 < a.sr * 2; put(a.name, a.sx, inside ? a.sy : a.sy + a.sr + 9, 13, 500, col.ink); }
 }
 function axes(v) {
@@ -162,6 +172,17 @@ function timeline() {
 const pts = new Map(); let moved = 0, pinch = 0;
 const at = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
 function pick(x, y) { let best = -1, bd = 1e9; for (const a of A) { if (!a.on || !shown(a)) continue; const d = Math.hypot(a.sx - x, a.sy - y) - a.sr; if (d < 7 && d < bd) { bd = d; best = a.i; } } return best; }
+function pickLine(x, y) { // only once lines are far enough apart to tell which one you mean
+  if (st.view !== "collab" || game || (st.sel < 0 && cam.collab.k < cam.base * 1.5)) return null; let best = null, bd = 5;
+  const l = st.sel < 0 ? lines : adj[st.sel].filter(e => e[1] >= st.together && A[e[0]].on).map(e => [st.sel, ...e]);
+  for (const c of l) { const a = A[c[0]], b = A[c[1]], dx = b.sx - a.sx, dy = b.sy - a.sy, t = Math.max(0, Math.min(1, ((x - a.sx) * dx + (y - a.sy) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(a.sx + t * dx - x, a.sy + t * dy - y); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+function tipLine(c, p) {
+  if (c?.[0] !== line?.[0] || c?.[1] !== line?.[1]) { line = c; draw(); } if (!c) return; const [i, j, n, m, l] = c, t = $("tip"); t.hidden = false;
+  t.innerHTML = `<b>${esc(A[i].name)} and ${esc(A[j].name)}</b>${n} ${n === 1 ? "song" : "songs"}, ${big(m)} streams<br>${esc(l.join(", "))}${n > l.length ? ` and ${n - l.length} more` : ""}`;
+  t.style.left = Math.max(4, Math.min(p[0] + 14, W - 264)) + "px"; t.style.top = Math.max(4, Math.min(p[1] + 14, H - 110)) + "px";
+}
 function zoom(f, x, y) { const v = cam[st.view], k = Math.min(cam.base * 40, Math.max(cam.base * .5, v.k * f)); f = k / v.k; v.x = x - (x - v.x) * f; v.y = y - (y - v.y) * f; v.k = k; draw(); }
 cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, at(e)); moved = 0; pinch = 0; });
 cv.addEventListener("pointermove", e => {
@@ -176,10 +197,11 @@ cv.addEventListener("pointermove", e => {
   if (h >= 0) { const a = A[h]; t.innerHTML = `<b>${esc(a.name)}</b>${esc([D.genres[a.genres[0]], a.start && "from " + a.start].filter(Boolean).join(", "))}<br>${st.size === "partners" ? a.partners : big(val(a))} ${SIZE[st.size]}${st.view === "collab" && st.size !== "partners" ? `<br>${a.partners} ${SIZE.partners}` : ""}`;
     t.style.left = Math.min(p[0] + 14, W - 230) + "px"; t.style.top = Math.min(p[1] + 14, H - 90) + "px"; }
   if (h !== st.hover) { st.hover = h; draw(); }
+  tipLine(h < 0 ? pickLine(...p) : null, p);
 });
-const up = e => { const p = pts.get(e.pointerId); pts.delete(e.pointerId); pinch = 0; if (p && moved < 8 && e.type === "pointerup") { const h = pick(...p); h >= 0 ? select(h) : close(); } };
+const up = e => { const p = pts.get(e.pointerId); pts.delete(e.pointerId); pinch = 0; if (p && moved < 8 && e.type === "pointerup") { const h = pick(...p); if (game) { if (h >= 0) step(h); return; } const c = h < 0 && pickLine(...p); if (c) return tipLine(c, p); tipLine(null); $("tip").hidden = true; h >= 0 ? select(h) : close(); } };
 cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
-cv.addEventListener("pointerleave", () => { $("tip").hidden = true; if (st.hover >= 0) { st.hover = -1; draw(); } });
+cv.addEventListener("pointerleave", e => { if (e.pointerType === "touch") return; $("tip").hidden = true; tipLine(null); if (st.hover >= 0) { st.hover = -1; draw(); } });
 cv.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0016), ...at(e)); }, { passive: false });
 cv.addEventListener("keydown", e => { const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (d) { e.preventDefault(); cam[st.view].x += d[0]; cam[st.view].y += d[1]; draw(); } else if (e.key === "+" || e.key === "=") zoom(1.4, W / 2, H / 2); else if (e.key === "-") zoom(.7, W / 2, H / 2); });
 $("zoom").addEventListener("click", e => { const z = e.target.dataset.z; if (z) +z ? zoom(+z, W / 2, H / 2) : fit(); });
@@ -188,11 +210,11 @@ $("zoom").addEventListener("click", e => { const z = e.target.dataset.z; if (z) 
 const deezer = path => new Promise((ok, no) => { const n = "dz" + Math.random().toString(36).slice(2), s = document.createElement("script"); const end = f => v => { delete window[n]; s.remove(); f(v); };
   window[n] = end(v => v.error ? no(v.error) : ok(v)); s.onerror = end(no); s.src = `https://api.deezer.com/${path}${path.includes("?") ? "&" : "?"}output=jsonp&callback=${n}`; document.head.append(s); });
 const row = (a, small, v, bar) => `<li><button class="r" data-a="${a.i}"><i class="dot" style="--c:var(--f${a.fam})"></i><span class="n">${esc(a.name)}<small>${esc(small)}</small>${bar == null ? "" : `<i class="bar" style="--c:var(--f${a.fam});width:${Math.max(1, bar * 100)}%"></i>`}</span><span class="v">${esc(v)}</span></button></li>`;
-function close() { st.sel = -1; $("panel").hidden = true; audio.pause(); history.replaceState(null, "", location.pathname + location.search + (st.view === "collab" ? "#collabs" : "")); draw(); }
+function close() { st.sel = -1; path = game = line = null; $("panel").hidden = true; audio.pause(); history.replaceState(null, "", location.pathname + location.search + (st.view === "collab" ? "#collabs" : "")); draw(); }
 function go(i) { if (!CANVAS.includes(st.view)) view("map"); if (st.view === "collab" && A[i].most < st.together && A[i].cx != null) { st.together = 1; $("together").value = 1; refilter(); } select(i); centre(i); }
 function centre(i) { const a = A[i], v = cam[st.view]; if (!shown(a)) return view("map"), centre(i); measure(); v.k = Math.max(v.k, cam.base * 3); const [x, y] = XY(a); v.x = W / 2 - x * v.k; v.y = (innerWidth <= 860 ? H * .2 : H / 2) - y * v.k; draw(); }
 function select(i) {
-  st.sel = i; st.hover = -1; const a = A[i], p = $("panel"); audio.pause(); history.replaceState(null, "", "#" + a.sp);
+  path = game = line = null; $("tip").hidden = true; st.sel = i; st.hover = -1; const a = A[i], p = $("panel"); audio.pause(); history.replaceState(null, "", "#" + a.sp);
   const sim = a.sim.slice(0, 10).map(([j, s]) => row(A[j], D.genres[A[j].genres[0]] || FAMS[A[j].fam], Math.round(s) + "% match")).join("");
   const gems = a.sim.map(([j]) => A[j]).filter(b => b.listeners && a.listeners && b.listeners < a.listeners / 3).sort((m, n) => m.listeners - n.listeners).slice(0, 4);
   const collab = st.view === "collab", co = (collab ? [...adj[i]].sort((p, q) => q[1] - p[1] || q[2] - p[2]).slice(0, 40) : adj[i].slice(0, 12)).map(([j, n, m, t]) => row(A[j], t.join(", ") + (collab && n > t.length ? ` and ${n - t.length} more` : ""), collab ? `${n} ${n === 1 ? "song" : "songs"}` : big(m))).join("");
@@ -223,7 +245,7 @@ async function songsFor(a) {
   } catch { /* photos and previews are extras */ }
 }
 $("panel").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
+  const b = e.target.closest("button"); if (!b) return; if (game) return gameClick(b);
   if (b.id === "x") close(); else if (b.dataset.a) go(+b.dataset.a);
   else if (b.dataset.g) { $("genre").value = st.genre = b.dataset.g; refilter(); }
   else if (b.id === "star") { const a = A[st.sel]; mine.has(a.sp) ? mine.delete(a.sp) : mine.set(a.sp, 1); save(); b.setAttribute("aria-pressed", mine.has(a.sp)); b.textContent = mine.has(a.sp) ? "In my artists" : "Add to my artists"; refilter(); }
@@ -231,23 +253,60 @@ $("panel").addEventListener("click", e => {
 });
 audio.addEventListener("ended", () => document.querySelectorAll(".pl").forEach(x => x.textContent = "▶"));
 $("panel").addEventListener("change", e => {
-  if (e.target.id !== "conn") return; const t = byName(e.target.value), out = $("path"); if (t < 0) { out.innerHTML = '<p class="sub">That artist is not on the map.</p>'; return; }
+  if (e.target.id === "conn") connect(byName(e.target.value));
+});
+function connect(t) {
+  const out = $("path"); path = null; draw(); if (t < 0) { out.innerHTML = '<p class="sub">That artist is not on the map.</p>'; return; } if (t === st.sel) { out.innerHTML = '<p class="sub">Pick a different artist.</p>'; return; }
   const walk = next => { const prev = new Map([[st.sel, null]]), q = [st.sel]; while (q.length && !prev.has(t)) { const i = q.shift(); for (const [j, why] of next(i)) if (!prev.has(j)) { prev.set(j, [i, why]); q.push(j); } } return prev.has(t) && prev; };
   const byCollab = i => adj[i].map(e => [e[0], "made " + e[3][0]]);
   let prev = walk(byCollab), how = "through songs they made together";
   if (!prev) { prev = walk(i => [...byCollab(i), ...fans[i].map(j => [j, "shared fans"])]); how = "through songs and shared fans"; }
   if (!prev) { out.innerHTML = '<p class="sub">Nothing on this map links these two.</p>'; return; }
   const steps = []; let i = t; while (prev.get(i)) { const [f, why] = prev.get(i); steps.unshift([i, why]); i = f; }
-  out.innerHTML = `<div class="path"><b>${steps.length} ${steps.length === 1 ? "step" : "steps"}, ${how}</b><span>${esc(A[st.sel].name)}</span>${steps.map(([j, s]) => `<small>${esc(s)}</small><button data-a="${j}">${esc(A[j].name)}</button>`).join("")}</div>`;
-});
+  out.innerHTML = `<div class="path"><b>${steps.length} ${steps.length === 1 ? "step" : "steps"}, ${how}</b><span>${esc(A[st.sel].name)}</span>${steps.map(([j, s]) => `<small>${esc(s)}</small><button data-a="${j}">${esc(A[j].name)}</button>`).join("")}</div><button id="sharePath">Share this chain</button>`;
+  path = [st.sel, ...steps.map(s => s[0])]; frame(path); $("sharePath").scrollIntoView({ block: "nearest" }); history.replaceState(null, "", `#path-${A[st.sel].sp}-${A[t].sp}`);
+  $("sharePath").onclick = () => window.shareProject?.("Music Map", `${A[path[0]].name} to ${A[t].name} in ${steps.length} ${steps.length === 1 ? "step" : "steps"} ${how}: ${path.map(i => A[i].name).join(" → ")}`);
+}
+function frame(ids) { // move the map so these artists are all in view, above the sheet on a phone
+  measure(); const l = ids.map(i => A[i]).filter(shown).map(XY); if (!l.length) return; const xs = l.map(p => p[0]), ys = l.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), h = innerWidth <= 860 ? H * .38 : H, v = cam[st.view];
+  v.k = Math.min(cam.base * 4, (W - 120) / Math.max(x1 - x0, 1), (h - 90) / Math.max(y1 - y0, 1)); v.x = W / 2 - v.k * (x0 + x1) / 2; v.y = h / 2 - v.k * (y0 + y1) / 2; draw();
+}
+
+/* ---------- link game: get from one artist to another through songs made together ---------- */
+function stepsFrom(i) { const d = new Map([[i, 0]]), q = [i]; for (const x of q) for (const [j] of adj[x]) if (!d.has(j)) { d.set(j, d.get(x) + 1); q.push(j); } return d; }
+function play(from, to) {
+  if (st.view !== "collab") view("collab"); $("reset").onclick();
+  if (from == null) { const top = A.filter(a => a.cx != null).sort((a, b) => (b.listeners || 0) - (a.listeners || 0)).slice(0, 250), any = l => l[Math.floor(Math.random() * l.length)].i; let l = []; while (!l.length) { from = any(top); const d = stepsFrom(from); l = top.filter(a => d.get(a.i) === 3 || d.get(a.i) === 4); } to = any(l); }
+  const dist = stepsFrom(to); if (!dist.get(from)) return; audio.pause(); path = line = null; $("tip").hidden = true;
+  game = { from, to, dist, trail: [from], best: dist.get(from), shown: false }; history.replaceState(null, "", `#play-${A[from].sp}-${A[to].sp}`); turn(); frame([from, to]);
+}
+function step(j) { const g = game, cur = g.trail.at(-1); if (cur === g.to || !adj[cur].some(e => e[0] === j)) return; g.trail.push(j); turn(); frame([j, g.to]); }
+function turn() {
+  const g = game, cur = g.trail.at(-1), won = cur === g.to, n = g.trail.length - 1, p = $("panel"), s = k => `${k} ${k === 1 ? "step" : "steps"}`; st.sel = cur; st.hover = -1;
+  const songs = (a, b) => adj[a].find(e => e[0] === b)[3][0], list = [...adj[cur]].sort((x, y) => (A[y[0]].total || 0) - (A[x[0]].total || 0));
+  p.innerHTML = `<div class="gtop"><h2>${won ? (g.shown ? "Here is the shortest way" : n === g.best ? "Shortest possible!" : "You made it!") : `Get from ${esc(A[g.from].name)} to ${esc(A[g.to].name)}`}</h2><button id="x" aria-label="Close">✕</button></div>
+  <p class="note" aria-live="polite">${won ? (g.shown ? `It takes ${s(n)}.` : n === g.best ? `You linked them in ${s(n)}.` : `You took ${s(n)}. It can be done in ${g.best}.`) : `Keep picking someone the last artist has made a song with. It can be done in ${s(g.best)}${n ? `, and you have used ${n}` : ""}.`}</p>
+  <div class="path"><span><b>${esc(A[g.from].name)}</b></span>${g.trail.slice(1).map((j, k) => `<small>made ${esc(songs(g.trail[k], j))}</small><span><b>${esc(A[j].name)}</b></span>`).join("")}</div>
+  <div class="acts gacts">${won ? `<button id="gnew">New puzzle</button><button id="gagain">Try this one again</button>${g.shown ? "" : '<button id="gshare">Share</button>'}` : `${n ? '<button id="gundo">Go back a step</button>' : ""}<button id="gshow">Show me</button><button id="gnew">New puzzle</button>`}</div>
+  ${won ? "" : `<h3>Who has ${esc(A[cur].name)} made songs with?</h3><input id="gfind" type="search" placeholder="Search these ${list.length}" aria-label="Search collaborators"><ul class="rows" id="gl">${list.map(([j, , , t]) => row(A[j], t[0], j === g.to ? "Target" : "")).join("")}</ul>`}`;
+  p.hidden = false; p.scrollTop = 0; measure(); draw();
+}
+$("panel").addEventListener("input", e => { if (e.target.id !== "gfind") return; const t = fold(e.target.value); for (const b of $("gl").querySelectorAll("button")) b.parentNode.hidden = !A[b.dataset.a].key.includes(t); });
+$("play").onclick = () => play();
+function gameClick(b) {
+  const g = game; if (b.dataset.a) step(+b.dataset.a); else if (b.id === "x") close(); else if (b.id === "gnew") play(); else if (b.id === "gagain") play(g.from, g.to); else if (b.id === "gundo") { g.trail.pop(); turn(); frame([g.trail.at(-1), g.to]); }
+  else if (b.id === "gshow") { g.trail = [g.from]; let i = g.from; while (i !== g.to) { i = adj[i].find(e => g.dist.get(e[0]) === g.dist.get(i) - 1)[0]; g.trail.push(i); } g.shown = true; turn(); frame(g.trail); }
+  else if (b.id === "gshare") window.shareProject?.("Music Map", `I linked ${A[g.from].name} to ${A[g.to].name} through songs in ${g.trail.length - 1} steps. The shortest is ${g.best}. Can you?`);
+}
 
 /* ---------- lists ---------- */
-const CH = { total: "Total streams", listeners: "Monthly listeners", daily: "Streams a day", collabs: "Biggest collabs", linked: "Most connected" };
+const CH = { total: "Total streams", listeners: "Monthly listeners", daily: "Streams a day", collabs: "Biggest collabs", linked: "Most connected", odd: "Unlikely collabs", lands: "Most countries" };
+const odd = ([i, j]) => { const a = A[i], b = A[j]; return a.fam !== b.fam && a.genres.length && b.genres.length && a.sim.length && b.sim.length && !fans[i].includes(j) && !a.sim.some(([x]) => b.sim.some(([y]) => x === y)); };
 function charts() {
   const on = A.filter(a => a.on), k = st.chart; let h;
-  if (k === "collabs") { const l = D.collabs.filter(c => A[c[0]].on && A[c[1]].on).slice(0, 100), m = l[0]?.[3]; h = l.map(([i, j, n, s, t]) => row(A[i], `with ${A[j].name}: ${t.join(", ")}`, big(s), s / m)).join(""); }
-  else { const f = k === "linked" ? a => adj[a.i].length : a => a[k] || 0, l = on.sort((a, b) => f(b) - f(a)).slice(0, 100).filter(f), m = l.length && f(l[0]); h = l.map((a, n) => row(a, `${n + 1}. ${[D.genres[a.genres[0]], a.start].filter(Boolean).join(", ")}`, k === "linked" ? f(a) + " artists" : big(f(a)), f(a) / m)).join(""); }
-  $("list").innerHTML = `<div class="in"><h2>Biggest artists</h2><p class="note">Follows the genre, year and country filters above. Spotify counts from Kworb, ${esc(D.asof)}.${k === "collabs" ? " Streams are for all the songs two artists share." : k === "linked" ? " Counts how many other artists on the map they share a song with." : ""}</p><div class="seg">${Object.entries(CH).map(([id, n]) => `<button data-ch="${id}" aria-pressed="${id === k}">${n}</button>`).join("")}</div><ul class="rows">${h || '<li class="sub">Nothing matches these filters.</li>'}</ul><p class="note">${D.about}</p></div>`;
+  if (k === "collabs" || k === "odd") { const l = D.collabs.filter(c => A[c[0]].on && A[c[1]].on && (k === "collabs" || odd(c))).slice(0, 100), m = l[0]?.[3]; h = l.map(([i, j, n, s, t]) => row(A[i], `with ${A[j].name}: ${t.join(", ")}`, big(s), s / m)).join(""); }
+  else { const f = k === "linked" ? a => adj[a.i].length : k === "lands" ? a => a.lands : a => a[k] || 0, l = on.sort((a, b) => f(b) - f(a)).slice(0, 100).filter(f), m = l.length && f(l[0]); h = l.map((a, n) => row(a, `${n + 1}. ${[D.genres[a.genres[0]], a.start].filter(Boolean).join(", ")}`, k === "linked" ? f(a) + " artists" : k === "lands" ? f(a) + " countries" : big(f(a)), f(a) / m)).join(""); }
+  $("list").innerHTML = `<div class="in"><h2>Biggest artists</h2><p class="note">Follows the genre, year and country filters above. Spotify counts from Kworb, ${esc(D.asof)}.${k === "collabs" ? " Streams are for all the songs two artists share." : k === "linked" ? " Counts how many other artists on the map they share a song with." : k === "odd" ? " Pairs from different genre families whose closest matches by listeners have nobody in common. Streams are for all the songs they share." : k === "lands" ? " Counts the home countries of everyone they share a song with." : ""}</p><div class="seg">${Object.entries(CH).map(([id, n]) => `<button data-ch="${id}" aria-pressed="${id === k}">${n}</button>`).join("")}</div><ul class="rows">${h || '<li class="sub">Nothing matches these filters.</li>'}</ul><p class="note">${D.about}</p></div>`;
 }
 function recs() {
   const s = new Map(); for (const a of A) { const w = histN.size ? histN.get(a.sp) || 0 : mine.get(a.sp); if (!w) continue; for (const [j, v] of a.sim) { if (has(A[j].sp)) continue; const e = s.get(j) || { s: 0, why: [] }; const p = Math.sqrt(w) * v; e.s += p; e.why.push([p, a.name]); s.set(j, e); } }
@@ -294,8 +353,8 @@ function measure() { const b = $("stage").getBoundingClientRect(); if (!b.width)
 function view(v) {
   const was = st.view; st.view = v; const canvas = CANVAS.includes(v); document.body.classList.toggle("collab", v === "collab"); document.body.classList.toggle("nofilter", v === "world"); $("stage").hidden = !canvas; $("list").hidden = canvas;
   document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v));
-  if (!canvas) { $("panel").hidden = true; st.sel = -1; audio.pause(); if (v === "world") world.show(); else { world.leave(); v === "charts" ? charts() : forYou(); } $("list").scrollTop = 0; return; }
-  world.leave(); measure(); $("tip").hidden = true; st.hover = -1; if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k;
+  if (!canvas) { $("panel").hidden = true; st.sel = -1; path = game = line = null; audio.pause(); if (v === "world") world.show(); else { world.leave(); v === "charts" ? charts() : forYou(); } $("list").scrollTop = 0; return; }
+  world.leave(); measure(); $("tip").hidden = true; st.hover = -1; line = null; if (was !== v) path = null; if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k;
   if (was !== v && (was === "collab" || v === "collab")) { refilter(); if (st.sel >= 0) { if (shown(A[st.sel])) select(st.sel), centre(st.sel); else close(); } else history.replaceState(null, "", location.pathname + location.search + (v === "collab" ? "#collabs" : "")); }
   draw();
 }
@@ -338,7 +397,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   if (places) for (const a of A) if (a.country in places.alias) a.country = places.alias[a.country]; // some sources give a city instead of a country
   index = new Map(); for (const a of [...A].sort((p, q) => (p.total || 0) - (q.total || 0))) index.set(a.key, a.i);
   adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
-  A.forEach((a, i) => { a.partners = adj[i].length; a.most = adj[i].reduce((m, e) => Math.max(m, e[1]), 0); }); pairs = [...D.collabs].sort((p, q) => q[2] - p[2] || q[3] - p[3]);
+  A.forEach((a, i) => { a.partners = adj[i].length; a.lands = new Set(adj[i].map(e => A[e[0]].country).filter(Boolean)).size; a.most = adj[i].reduce((m, e) => Math.max(m, e[1]), 0); }); pairs = [...D.collabs].sort((p, q) => q[2] - p[2] || q[3] - p[3]);
   document.querySelector('nav [data-v="collab"]').hidden = !D.cregions;
   fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
   if (!mine.size && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
@@ -352,6 +411,6 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   const ro = new ResizeObserver(() => { const w = W, h = H; measure(); if (CANVAS.includes(st.view)) { const v = cam[st.view]; v.x += (W - w) / 2; v.y += (H - h) / 2; paint(); } }); ro.observe($("stage"));
   const re = () => { theme(); draw(); }; matchMedia("(prefers-color-scheme:dark)").addEventListener("change", re);
   document.fonts?.ready.then(draw);
-  const fromHash = () => { if (location.hash === "#collabs" && D.cregions) { if (st.view !== "collab") view("collab"); return; } if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
+  const fromHash = () => { const two = location.hash.match(/^#(path|play)-(\w+)-(\w+)$/); if (two && D.cregions) { const [i, j] = [two[2], two[3]].map(s => A.findIndex(a => a.sp === s)); if (i < 0 || j < 0 || i === j) return; if (two[1] === "play") return play(i, j); if (st.view !== "collab") view("collab"); go(i); $("conn").value = A[j].name; connect(j); return; } if (location.hash === "#collabs" && D.cregions) { if (st.view !== "collab") view("collab"); return; } if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
 })();
 }

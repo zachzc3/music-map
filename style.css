@@ -57,6 +57,7 @@ details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;f
 #drop{border:2px dashed var(--line);border-radius:10px;padding:16px;margin:8px 0}#drop.over{border-color:var(--ink);background:var(--card)}#drop label{display:block;margin-bottom:8px;cursor:pointer}#files{border:0;padding:0;width:100%}
 .rows button.r:disabled{cursor:default;background:none}.song{display:flex;align-items:center;gap:8px}.song a{font-size:14px;padding:10px 4px}
 body:not(.collab) #togwrap,.collab #linewrap{display:none!important}
+#play{position:absolute;left:16px;top:16px}body:not(.collab) #play{display:none}.gtop{display:flex;gap:14px;justify-content:space-between;align-items:start}.gacts{margin-top:14px}#gfind{width:100%;margin-bottom:8px}#sharePath{margin-top:12px}
 /* World page */
 .nofilter #filters,.nofilter #ftoggle{display:none}
 #list .world{max-width:1320px}#list .world h2.gt{margin-top:36px}
