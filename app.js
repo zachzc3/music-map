@@ -7,7 +7,7 @@ const big = m => m == null ? "n/a" : m >= 1000 ? (m / 1000).toFixed(m >= 99950 ?
 const FAMS = ["Pop", "Rock and metal", "Hip-hop", "R&B and soul", "Country and folk", "Electronic", "Latin", "Jazz, classical, score", "Other"];
 const SIZE = { total: "total streams", listeners: "monthly listeners", daily: "streams a day", partners: "artists worked with" };
 const cv = $("c"), ctx = cv.getContext("2d");
-const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", together: 1, mine: false, sel: -1, hover: -1, chart: "total", small: false, tab: "recs", range: "" };
+const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", together: 1, level: "medium", via: "fans", mine: false, sel: -1, hover: -1, chart: "total", small: false, tab: "recs", range: "" };
 let D, A, songs, adj = [], fans = [], cam = { map: null, time: null, collab: null }, laneH = 1, W = 0, H = 0, col = {}, raf = 0, yLo, yHi, regionTag = [], audio = new Audio(), playing = null;
 let mine = new Map();
 try { mine = new Map(JSON.parse(localStorage.mapMine || "[]")); } catch { /* storage unavailable */ }
@@ -72,6 +72,7 @@ const CANVAS = ["map", "collab", "time"];
 const XY = a => st.view === "time" ? [a.tx, a.ty] : st.view === "collab" ? [a.cx, a.cy] : [a.x, a.y];
 const shown = a => st.view === "time" ? a.start : st.view === "collab" ? a.cx != null && a.most >= st.together : true;
 let path = null, game = null, line = null, lines = []; // chain drawn on the map, link game, pairing under the pointer, pairings on screen
+let knows = []; // each artist's collaborators, for quick checks
 let pairs = []; // collabs, most songs together first
 const drawn = c => c[2] >= st.together && A[c[0]].on && A[c[1]].on;
 function fit(only) {
@@ -85,7 +86,7 @@ function fit(only) {
 const scaleR = k => Math.min(2.6, Math.max(.45, Math.pow(k / cam.base, .55) * cam.baseR));
 const draw = () => { if (!raf) raf = requestAnimationFrame(paint); };
 function paint() {
-  raf = 0; $("play").hidden = !!game; const v = cam[st.view]; if (!v || !W) return;
+  raf = 0; $("plays").hidden = !!game; const v = cam[st.view]; if (!v || !W) return;
   const dpr = devicePixelRatio || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = col.bg; ctx.fillRect(0, 0, W, H);
   const R = scaleR(v.k), focus = st.sel >= 0 ? st.sel : st.hover, near = path && !game ? new Map(path.map(i => [i, {}])) : focus >= 0 ? links(focus) : null;
   if (game) for (const i of [...game.trail, game.to]) if (!near.has(i)) near.set(i, {});
@@ -206,6 +207,20 @@ cv.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(-e.deltaY 
 cv.addEventListener("keydown", e => { const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (d) { e.preventDefault(); cam[st.view].x += d[0]; cam[st.view].y += d[1]; draw(); } else if (e.key === "+" || e.key === "=") zoom(1.4, W / 2, H / 2); else if (e.key === "-") zoom(.7, W / 2, H / 2); });
 $("zoom").addEventListener("click", e => { const z = e.target.dataset.z; if (z) +z ? zoom(+z, W / 2, H / 2) : fit(); });
 
+/* ---------- same circle: artists who share collaborators but have no song together in the data ---------- */
+const common = (i, j) => { const [s, b] = adj[i].length < adj[j].length ? [i, j] : [j, i]; return adj[s].filter(e => knows[b].has(e[0])).map(e => e[0]); };
+const could = (i, j) => i !== j && !A[j].end && !knows[i].has(j) && !(A[i].members || []).includes(j);
+function circle(i) { // shared collaborators, eased down for artists who work with everybody
+  const n = new Map(); for (const [k] of adj[i]) for (const [j] of adj[k]) n.set(j, (n.get(j) || 0) + 1);
+  return [...n].filter(([j, c]) => c > 1 && could(i, j)).sort((x, y) => y[1] / adj[y[0]].length ** .25 - x[1] / adj[x[0]].length ** .25).slice(0, 5);
+}
+const names = l => { const t = [...l].sort((x, y) => (A[y].total || 0) - (A[x].total || 0)).slice(0, 3).map(k => A[k].name); return t.join(", "); };
+function missing() {
+  const top = A.filter(a => a.on && !a.end && a.partners > 4).sort((a, b) => (b.listeners || 0) - (a.listeners || 0)).slice(0, 500), out = [];
+  for (let x = 0; x < top.length; x++) for (let y = 0; y < x; y++) { const i = top[y].i, j = top[x].i; if (!could(i, j)) continue; let n = 0; const [s, b] = adj[i].length < adj[j].length ? [i, j] : [j, i]; for (const e of adj[s]) if (knows[b].has(e[0])) n++; if (n > 4) out.push([i, j, n]); }
+  return out.sort((p, q) => q[2] - p[2]).slice(0, 100);
+}
+
 /* ---------- artist panel ---------- */
 const deezer = path => new Promise((ok, no) => { const n = "dz" + Math.random().toString(36).slice(2), s = document.createElement("script"); const end = f => v => { delete window[n]; s.remove(); f(v); };
   window[n] = end(v => v.error ? no(v.error) : ok(v)); s.onerror = end(no); s.src = `https://api.deezer.com/${path}${path.includes("?") ? "&" : "?"}output=jsonp&callback=${n}`; document.head.append(s); });
@@ -218,7 +233,8 @@ function select(i) {
   const sim = a.sim.slice(0, 10).map(([j, s]) => row(A[j], D.genres[A[j].genres[0]] || FAMS[A[j].fam], Math.round(s) + "% match")).join("");
   const gems = a.sim.map(([j]) => A[j]).filter(b => b.listeners && a.listeners && b.listeners < a.listeners / 3).sort((m, n) => m.listeners - n.listeners).slice(0, 4);
   const collab = st.view === "collab", co = (collab ? [...adj[i]].sort((p, q) => q[1] - p[1] || q[2] - p[2]).slice(0, 40) : adj[i].slice(0, 12)).map(([j, n, m, t]) => row(A[j], t.join(", ") + (collab && n > t.length ? ` and ${n - t.length} more` : ""), collab ? `${n} ${n === 1 ? "song" : "songs"}` : big(m))).join("");
-  const together = `<h3>${collab ? `Made songs with ${a.partners} ${a.partners === 1 ? "artist" : "artists"} here` : "Songs together, by streams"}</h3><ul class="rows">${co || '<li class="sub">None found with artists on this map.</li>'}</ul>`;
+  const near = a.end ? [] : circle(i).map(([j, n]) => row(A[j], `Both worked with ${names(common(i, j))}`, `${n} shared`)).join("");
+  const together = `<h3>${collab ? `Made songs with ${a.partners} ${a.partners === 1 ? "artist" : "artists"} here` : "Songs together, by streams"}</h3><ul class="rows">${co || '<li class="sub">None found with artists on this map.</li>'}</ul>${near.length ? `<h3>Same circle, no song together here</h3><p class="sub">They share these collaborators, but no song by both is in this data.</p><ul class="rows">${near}</ul>` : ""}`;
   p.innerHTML = `<div class="top"><div class="ph" style="--c:var(--f${a.fam})"></div><div><h2>${esc(a.name)}</h2><p class="sub">${esc([a.group ? "Group" : a.group === 0 ? "Solo artist" : "", a.country].filter(Boolean).join(", "))}</p><p class="sub">${a.start ? `Started around ${a.start}` : "Start year unknown"}${a.end ? `, ended ${a.end}` : ""}</p></div><button id="x" aria-label="Close">✕</button></div>
   <div class="tags">${a.genres.map(g => `<button data-g="${g}">${esc(D.genres[g])}</button>`).join("")}</div>
   <dl><div><dt>Total streams</dt><dd>${big(a.total)}</dd></div><div><dt>Monthly listeners</dt><dd>${big(a.listeners)}</dd></div><div><dt>Streams a day</dt><dd>${big(a.daily)}</dd></div></dl>
@@ -274,52 +290,76 @@ function frame(ids) { // move the map so these artists are all in view, above th
 
 /* ---------- link game: get from one artist to another through songs made together ---------- */
 function stepsFrom(i) { const d = new Map([[i, 0]]), q = [i]; for (const x of q) for (const [j] of adj[x]) if (!d.has(j)) { d.set(j, d.get(x) + 1); q.push(j); } return d; }
+const LEVELS = { easy: [100, 2, 2], medium: [250, 3, 4], hard: [600, 4, 6] }; // how many of the most played artists to draw from, fewest and most steps
+function puzzle(level, rnd) {
+  const [size, lo, hi] = LEVELS[level], top = A.filter(a => a.cx != null).sort((a, b) => (b.listeners || 0) - (a.listeners || 0) || a.i - b.i).slice(0, size), any = l => l[Math.floor(rnd() * l.length)].i;
+  for (;;) { const from = any(top), d = stepsFrom(from), l = top.filter(a => d.get(a.i) >= lo && d.get(a.i) <= hi); if (l.length) return [from, any(l)]; }
+}
+const dayKey = (d = new Date()) => `${monthOf(d)}-${String(d.getDate()).padStart(2, "0")}`;
+let dailyMemo = null; // the same two artists for everyone on a given date
+function daily() {
+  const key = dayKey(); if (dailyMemo?.key === key) return dailyMemo; let s = 2166136261; for (const c of key) s = Math.imul(s ^ c.charCodeAt(0), 16777619);
+  const rnd = () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  return dailyMemo = { key, pair: puzzle("medium", rnd) };
+}
+let score = { last: "", streak: 0, best: 0, steps: 0 }; try { score = { ...score, ...JSON.parse(localStorage.mapDaily || "{}") }; } catch { /* storage unavailable */ }
+const streak = () => { const y = new Date(); y.setDate(y.getDate() - 1); return score.last === dayKey() || score.last === dayKey(y) ? score.streak : 0; };
+function record(steps) { // only the first result each day counts; 0 means the answer was shown
+  const key = game.day; if (!key || key !== dayKey() || score.last === key) return; const n = steps ? streak() + 1 : 0;
+  score = { last: key, streak: n, best: Math.max(score.best, n), steps }; try { localStorage.mapDaily = JSON.stringify(score); } catch { /* storage unavailable */ }
+}
 function play(from, to) {
-  if (st.view !== "collab") view("collab"); $("reset").onclick();
-  if (from == null) { const top = A.filter(a => a.cx != null).sort((a, b) => (b.listeners || 0) - (a.listeners || 0)).slice(0, 250), any = l => l[Math.floor(Math.random() * l.length)].i; let l = []; while (!l.length) { from = any(top); const d = stepsFrom(from); l = top.filter(a => d.get(a.i) === 3 || d.get(a.i) === 4); } to = any(l); }
+  if (st.view !== "collab") view("collab"); $("reset").onclick(); if (from == null) [from, to] = puzzle(st.level, Math.random);
   const dist = stepsFrom(to); if (!dist.get(from)) return; audio.pause(); path = line = null; $("tip").hidden = true;
-  game = { from, to, dist, trail: [from], best: dist.get(from), shown: false }; history.replaceState(null, "", `#play-${A[from].sp}-${A[to].sp}`); turn(); frame([from, to]);
+  game = { from, to, dist, trail: [from], best: dist.get(from), shown: false, day: daily().pair.join() === [from, to].join() ? daily().key : "" }; history.replaceState(null, "", `#play-${A[from].sp}-${A[to].sp}`); turn(); frame([from, to]);
 }
 function step(j) { const g = game, cur = g.trail.at(-1); if (cur === g.to || !adj[cur].some(e => e[0] === j)) return; g.trail.push(j); turn(); frame([j, g.to]); }
 function turn() {
   const g = game, cur = g.trail.at(-1), won = cur === g.to, n = g.trail.length - 1, p = $("panel"), s = k => `${k} ${k === 1 ? "step" : "steps"}`; st.sel = cur; st.hover = -1;
+  if (won) record(g.shown ? 0 : n); const run = streak();
   const songs = (a, b) => adj[a].find(e => e[0] === b)[3][0], list = [...adj[cur]].sort((x, y) => (A[y[0]].total || 0) - (A[x[0]].total || 0));
-  p.innerHTML = `<div class="gtop"><h2>${won ? (g.shown ? "Here is the shortest way" : n === g.best ? "Shortest possible!" : "You made it!") : `Get from ${esc(A[g.from].name)} to ${esc(A[g.to].name)}`}</h2><button id="x" aria-label="Close">✕</button></div>
+  p.innerHTML = `${g.day ? `<p class="sub gday">Daily puzzle, ${new Date(g.day + "T12:00").toLocaleDateString(undefined, { month: "long", day: "numeric" })}</p>` : ""}<div class="gtop"><h2>${won ? (g.shown ? "Here is the shortest way" : n === g.best ? "Shortest possible!" : "You made it!") : `Get from ${esc(A[g.from].name)} to ${esc(A[g.to].name)}`}</h2><button id="x" aria-label="Close">✕</button></div>
   <p class="note" aria-live="polite">${won ? (g.shown ? `It takes ${s(n)}.` : n === g.best ? `You linked them in ${s(n)}.` : `You took ${s(n)}. It can be done in ${g.best}.`) : `Keep picking someone the last artist has made a song with. It can be done in ${s(g.best)}${n ? `, and you have used ${n}` : ""}.`}</p>
-  <div class="path"><span><b>${esc(A[g.from].name)}</b></span>${g.trail.slice(1).map((j, k) => `<small>made ${esc(songs(g.trail[k], j))}</small><span><b>${esc(A[j].name)}</b></span>`).join("")}</div>
-  <div class="acts gacts">${won ? `<button id="gnew">New puzzle</button><button id="gagain">Try this one again</button>${g.shown ? "" : '<button id="gshare">Share</button>'}` : `${n ? '<button id="gundo">Go back a step</button>' : ""}<button id="gshow">Show me</button><button id="gnew">New puzzle</button>`}</div>
+  <div class="path" ${n ? "" : "hidden"}><span><b>${esc(A[g.from].name)}</b></span>${g.trail.slice(1).map((j, k) => `<small>made ${esc(songs(g.trail[k], j))}</small><span><b>${esc(A[j].name)}</b></span>`).join("")}</div>
+  <div class="acts gacts">${won ? `<button id="gagain">Try this one again</button>${g.shown ? "" : '<button id="gshare">Share</button>'}` : `${n ? '<button id="gundo">Go back a step</button>' : ""}<button id="gshow">Show me</button>`}<span class="glev" role="group" aria-label="New puzzle by difficulty"><span>New:</span>${Object.keys(LEVELS).map(l => `<button data-level="${l}" aria-pressed="${!g.day && st.level === l}">${l[0].toUpperCase() + l.slice(1)}</button>`).join("")}</span></div>
+  ${g.day && score.last === g.day ? `<p class="note">${score.steps ? `Today's result: ${s(score.steps)}. ` : "You saw today's answer, so your streak starts again tomorrow. "}${run ? `Streak: ${run} ${run === 1 ? "day" : "days"}. ` : ""}Best: ${score.best}. A new puzzle comes at midnight.</p>` : ""}
   ${won ? "" : `<h3>Who has ${esc(A[cur].name)} made songs with?</h3><input id="gfind" type="search" placeholder="Search these ${list.length}" aria-label="Search collaborators"><ul class="rows" id="gl">${list.map(([j, , , t]) => row(A[j], t[0], j === g.to ? "Target" : "")).join("")}</ul>`}`;
   p.hidden = false; p.scrollTop = 0; measure(); draw();
 }
 $("panel").addEventListener("input", e => { if (e.target.id !== "gfind") return; const t = fold(e.target.value); for (const b of $("gl").querySelectorAll("button")) b.parentNode.hidden = !A[b.dataset.a].key.includes(t); });
-$("play").onclick = () => play();
+$("play").onclick = () => play(); $("daily").onclick = () => play(...daily().pair);
 function gameClick(b) {
-  const g = game; if (b.dataset.a) step(+b.dataset.a); else if (b.id === "x") close(); else if (b.id === "gnew") play(); else if (b.id === "gagain") play(g.from, g.to); else if (b.id === "gundo") { g.trail.pop(); turn(); frame([g.trail.at(-1), g.to]); }
+  const g = game; if (b.dataset.a) step(+b.dataset.a); else if (b.id === "x") close(); else if (b.dataset.level) { st.level = b.dataset.level; play(); } else if (b.id === "gagain") play(g.from, g.to); else if (b.id === "gundo") { g.trail.pop(); turn(); frame([g.trail.at(-1), g.to]); }
   else if (b.id === "gshow") { g.trail = [g.from]; let i = g.from; while (i !== g.to) { i = adj[i].find(e => g.dist.get(e[0]) === g.dist.get(i) - 1)[0]; g.trail.push(i); } g.shown = true; turn(); frame(g.trail); }
-  else if (b.id === "gshare") window.shareProject?.("Music Map", `I linked ${A[g.from].name} to ${A[g.to].name} through songs in ${g.trail.length - 1} steps. The shortest is ${g.best}. Can you?`);
+  else if (b.id === "gshare") window.shareProject?.("Music Map", `${g.day ? `Daily puzzle, ${g.day}${streak() > 1 ? `, ${streak()} days in a row` : ""}: ` : ""}I linked ${A[g.from].name} to ${A[g.to].name} through songs in ${g.trail.length - 1} steps. The shortest is ${g.best}. Can you?`);
 }
 
 /* ---------- lists ---------- */
-const CH = { total: "Total streams", listeners: "Monthly listeners", daily: "Streams a day", collabs: "Biggest collabs", linked: "Most connected", odd: "Unlikely collabs", lands: "Most countries" };
+const CH = { total: "Total streams", listeners: "Monthly listeners", daily: "Streams a day", collabs: "Biggest collabs", linked: "Most connected", odd: "Unlikely collabs", missing: "Missing collabs", lands: "Most countries" };
 const odd = ([i, j]) => { const a = A[i], b = A[j]; return a.fam !== b.fam && a.genres.length && b.genres.length && a.sim.length && b.sim.length && !fans[i].includes(j) && !a.sim.some(([x]) => b.sim.some(([y]) => x === y)); };
 function charts() {
   const on = A.filter(a => a.on), k = st.chart; let h;
   if (k === "collabs" || k === "odd") { const l = D.collabs.filter(c => A[c[0]].on && A[c[1]].on && (k === "collabs" || odd(c))).slice(0, 100), m = l[0]?.[3]; h = l.map(([i, j, n, s, t]) => row(A[i], `with ${A[j].name}: ${t.join(", ")}`, big(s), s / m)).join(""); }
+  else if (k === "missing") { const l = missing(); h = l.map(([i, j, n]) => row(A[i], `and ${A[j].name}: both worked with ${names(common(i, j))}`, `${n} shared`, n / l[0][2])).join(""); }
   else { const f = k === "linked" ? a => adj[a.i].length : k === "lands" ? a => a.lands : a => a[k] || 0, l = on.sort((a, b) => f(b) - f(a)).slice(0, 100).filter(f), m = l.length && f(l[0]); h = l.map((a, n) => row(a, `${n + 1}. ${[D.genres[a.genres[0]], a.start].filter(Boolean).join(", ")}`, k === "linked" ? f(a) + " artists" : k === "lands" ? f(a) + " countries" : big(f(a)), f(a) / m)).join(""); }
-  $("list").innerHTML = `<div class="in"><h2>Biggest artists</h2><p class="note">Follows the genre, year and country filters above. Spotify counts from Kworb, ${esc(D.asof)}.${k === "collabs" ? " Streams are for all the songs two artists share." : k === "linked" ? " Counts how many other artists on the map they share a song with." : k === "odd" ? " Pairs from different genre families whose closest matches by listeners have nobody in common. Streams are for all the songs they share." : k === "lands" ? " Counts the home countries of everyone they share a song with." : ""}</p><div class="seg">${Object.entries(CH).map(([id, n]) => `<button data-ch="${id}" aria-pressed="${id === k}">${n}</button>`).join("")}</div><ul class="rows">${h || '<li class="sub">Nothing matches these filters.</li>'}</ul><p class="note">${D.about}</p></div>`;
+  $("list").innerHTML = `<div class="in"><h2>Biggest artists</h2><p class="note">Follows the genre, year and country filters above. Spotify counts from Kworb, ${esc(D.asof)}.${k === "collabs" ? " Streams are for all the songs two artists share." : k === "linked" ? " Counts how many other artists on the map they share a song with." : k === "odd" ? " Pairs from different genre families whose closest matches by listeners have nobody in common. Streams are for all the songs they share." : k === "missing" ? " Pairs who share the most collaborators but have no song together in this data, among the 500 most played artists that match the filters. The data can miss songs, so some may have recorded together." : k === "lands" ? " Counts the home countries of everyone they share a song with." : ""}</p><div class="seg">${Object.entries(CH).map(([id, n]) => `<button data-ch="${id}" aria-pressed="${id === k}">${n}</button>`).join("")}</div><ul class="rows">${h || '<li class="sub">Nothing matches these filters.</li>'}</ul><p class="note">${D.about}</p></div>`;
+}
+function recsVia() { // people your artists have made songs with
+  const s = new Map(); for (const a of A) { const w = histN.size ? histN.get(a.sp) || 0 : mine.get(a.sp); if (!w) continue; for (const [j, n] of adj[a.i]) { if (has(A[j].sp)) continue; const e = s.get(j) || { s: 0, why: [] }, p = Math.sqrt(w) * Math.log2(1 + n); e.s += p; e.why.push([p, a.name]); s.set(j, e); } }
+  return [...s].map(([j, e]) => ({ a: A[j], s: e.s / A[j].partners ** .25, why: e.why.sort((x, y) => y[0] - x[0]).slice(0, 3).map(x => x[1]) })).filter(r => r.a.on && (!st.small || (r.a.listeners || 0) < 8)).sort((x, y) => y.s - x.s);
 }
 function recs() {
   const s = new Map(); for (const a of A) { const w = histN.size ? histN.get(a.sp) || 0 : mine.get(a.sp); if (!w) continue; for (const [j, v] of a.sim) { if (has(A[j].sp)) continue; const e = s.get(j) || { s: 0, why: [] }; const p = Math.sqrt(w) * v; e.s += p; e.why.push([p, a.name]); s.set(j, e); } }
   return [...s].map(([j, e]) => ({ a: A[j], s: e.s, why: e.why.sort((x, y) => y[0] - x[0]).slice(0, 3).map(x => x[1]) })).filter(r => r.a.on && (!st.small || (r.a.listeners || 0) < 8)).sort((x, y) => y.s - x.s);
 }
 function forYou() {
-  const was = st.mine; if (was) { st.mine = false; for (const a of A) a.on = passes(a); } const l = recs().slice(0, 80); if (was) { st.mine = true; for (const a of A) a.on = passes(a); }
+  const was = st.mine; if (was) { st.mine = false; for (const a of A) a.on = passes(a); } const l = (st.via === "songs" ? recsVia() : recs()).slice(0, 80); if (was) { st.mine = true; for (const a of A) a.on = passes(a); }
   const songs = hist ? Object.values(hist.songs).map(([t, a, m]) => [t, a, playsIn(m, st.range)]).filter(x => x[2]) : [], months = hist ? [...new Set(Object.values(hist.songs).flatMap(x => Object.keys(x[2])))].sort().reverse() : [];
   const total = songs.reduce((n, x) => n + x[2], 0), label = k => k.length === 4 ? k : new Date(k + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const years = [...new Set(months.map(k => k.slice(0, 4)))], tab = hist ? st.tab : "recs"; let body;
   if (tab === "songs") { songs.sort((x, y) => y[2] - x[2]); body = songs.slice(0, 100).map(([t, a, n], k) => { const i = artistOf(a); return `<li class="song"><button class="r" ${i < 0 ? "disabled" : `data-a="${i}"`}><i class="dot" style="--c:var(--f${i < 0 ? 8 : A[i].fam})"></i><span class="n">${esc(t)}<small>${k + 1}. ${esc(a)}</small><i class="bar" style="--c:var(--f${i < 0 ? 8 : A[i].fam});width:${n / songs[0][2] * 100}%"></i></span><span class="v">${n} ${n === 1 ? "play" : "plays"}</span></button><a target="_blank" rel="noopener" aria-label="Find ${esc(t)} on YouTube Music" href="https://music.youtube.com/search?q=${encodeURIComponent(a === "Artist not listed" ? t : t + " " + a)}">Play</a></li>`; }).join(""); }
   else if (tab === "artists") { const m = new Map(); for (const [, a, n] of songs) { if (a === "Artist not listed") continue; const i = artistOf(a), k = i < 0 ? a : i; const e = m.get(k) || [0, 0, a, i]; e[0] += n; e[1]++; m.set(k, e); } const r = [...m.values()].sort((x, y) => y[0] - x[0]).slice(0, 100); body = r.map(([n, c, a, i], k) => { const sub = `${k + 1}. ${c} ${c === 1 ? "song" : "songs"}`, v = n + (n === 1 ? " play" : " plays"); return i < 0 ? `<li><button class="r" disabled><i class="dot" style="--c:var(--f8)"></i><span class="n">${esc(a)}<small>${sub}</small><i class="bar" style="--c:var(--f8);width:${n / r[0][0] * 100}%"></i></span><span class="v">${v}</span></button></li>` : row(A[i], sub, v, n / r[0][0]); }).join(""); }
-  else body = l.map(r => row(r.a, "Because you like " + r.why.join(", "), r.a.listeners ? big(r.a.listeners) + " a month" : "", r.s / l[0].s)).join("");
+  else body = l.map(r => row(r.a, (st.via === "songs" ? "Made songs with " : "Because you like ") + r.why.join(", "), r.a.listeners ? big(r.a.listeners) + " a month" : "", r.s / l[0].s)).join("");
   const on = v => `aria-pressed="${tab === v}"`, open = $("load1")?.open ?? !(hist || mine.size);
   $("list").innerHTML = `<div class="in"><h2>For you</h2><p class="note">${hist ? `${total.toLocaleString()} plays of ${songs.length.toLocaleString()} songs${st.range ? " in " + label(st.range) : ` from ${label(months.at(-1))} to ${label(months[0])}`}. Only you can see this: it stays in this browser.` : mine.size ? `Based on ${mine.size} artists you marked. An artist ranks higher when fans of several of yours also play them.` : "Load your listening history or add artists you like, and this page suggests who to try next."}</p>
   ${hist ? `<div class="seg"><button data-tab="songs" ${on("songs")}>Most played songs</button><button data-tab="artists" ${on("artists")}>Most played artists</button><button data-tab="recs" ${on("recs")}>Suggestions</button><select id="range" aria-label="Time period"><option value="">All time</option>${years.map(y => `<option ${y === st.range ? "selected" : ""}>${y}</option>`).join("")}${months.slice(0, 24).map(k => `<option value="${k}" ${k === st.range ? "selected" : ""}>${label(k)}</option>`).join("")}</select></div>` : ""}
@@ -329,7 +369,7 @@ function forYou() {
    <p class="note"><b>Spotify:</b> request your data on the <a target="_blank" rel="noopener" href="https://www.spotify.com/account/privacy/">privacy page</a>. Account data covers about the past year. Extended streaming history covers everything but takes longer to arrive.</p>
    <p class="note"><b>Wrapped or Recap cards</b> are pictures, so type the artists they show into the list below.</p><p class="sub" id="imported" aria-live="polite"></p>${hist ? '<button id="forget">Forget my listening history</button>' : ""}</details>
   <details id="load2"><summary>Add artists from a list</summary><p class="note">One artist per line. The list stays in this browser.</p><textarea id="paste" aria-label="Artist names, one per line"></textarea><button id="addall">Add these artists</button><p class="sub" id="pasted" aria-live="polite"></p>${mine.size ? '<button id="wipe">Remove all my artists</button>' : ""}</details>
-  ${tab === "recs" ? `<div class="seg">${l.length?'<button id="shareRecs">Share top suggestions</button>':''}<button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button></div>` : ""}
+  ${tab === "recs" ? `<div class="seg">${l.length?'<button id="shareRecs">Share top suggestions</button>':''}<button data-via="fans" aria-pressed="${st.via === "fans"}">Shared fans</button><button data-via="songs" aria-pressed="${st.via === "songs"}">Worked with my artists</button><button id="small" aria-pressed="${st.small}">Under 8M listeners a month</button></div>` : ""}
   <ul class="rows">${body || (hist || mine.size ? '<li class="sub">Nothing matches.</li>' : "")}</ul></div>`;
   if ($("shareRecs")) $("shareRecs").onclick = () => window.shareProject("Music Map", "My Music Map discoveries: " + l.slice(0,5).map(r => r.a.name).join(", "));
 }
@@ -338,6 +378,7 @@ for (const t of ["dragover", "dragleave", "drop"]) $("list").addEventListener(t,
 $("list").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.a) go(+b.dataset.a); else if (b.dataset.ch) { st.chart = b.dataset.ch; charts(); } else if (b.id === "small") { st.small = !st.small; forYou(); }
+  else if (b.dataset.via) { st.via = b.dataset.via; forYou(); }
   else if (b.dataset.tab) { st.tab = b.dataset.tab; forYou(); }
   else if (b.id === "forget") { if (confirm("Remove your listening history from this browser? Your export files are not touched.")) { hist = null; st.range = ""; try { localStorage.removeItem("mapHist"); } catch { /* storage unavailable */ } countHist(); refilter(); } }
   else if (b.id === "wipe") { if (confirm("Remove all your marked artists from this browser?")) { mine.clear(); save(); refilter(); } }
@@ -397,7 +438,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   if (places) for (const a of A) if (a.country in places.alias) a.country = places.alias[a.country]; // some sources give a city instead of a country
   index = new Map(); for (const a of [...A].sort((p, q) => (p.total || 0) - (q.total || 0))) index.set(a.key, a.i);
   adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
-  A.forEach((a, i) => { a.partners = adj[i].length; a.lands = new Set(adj[i].map(e => A[e[0]].country).filter(Boolean)).size; a.most = adj[i].reduce((m, e) => Math.max(m, e[1]), 0); }); pairs = [...D.collabs].sort((p, q) => q[2] - p[2] || q[3] - p[3]);
+  A.forEach((a, i) => { a.partners = adj[i].length; knows[i] = new Set(adj[i].map(e => e[0])); a.lands = new Set(adj[i].map(e => A[e[0]].country).filter(Boolean)).size; a.most = adj[i].reduce((m, e) => Math.max(m, e[1]), 0); }); pairs = [...D.collabs].sort((p, q) => q[2] - p[2] || q[3] - p[3]);
   document.querySelector('nav [data-v="collab"]').hidden = !D.cregions;
   fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
   if (!mine.size && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
@@ -411,6 +452,6 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   const ro = new ResizeObserver(() => { const w = W, h = H; measure(); if (CANVAS.includes(st.view)) { const v = cam[st.view]; v.x += (W - w) / 2; v.y += (H - h) / 2; paint(); } }); ro.observe($("stage"));
   const re = () => { theme(); draw(); }; matchMedia("(prefers-color-scheme:dark)").addEventListener("change", re);
   document.fonts?.ready.then(draw);
-  const fromHash = () => { const two = location.hash.match(/^#(path|play)-(\w+)-(\w+)$/); if (two && D.cregions) { const [i, j] = [two[2], two[3]].map(s => A.findIndex(a => a.sp === s)); if (i < 0 || j < 0 || i === j) return; if (two[1] === "play") return play(i, j); if (st.view !== "collab") view("collab"); go(i); $("conn").value = A[j].name; connect(j); return; } if (location.hash === "#collabs" && D.cregions) { if (st.view !== "collab") view("collab"); return; } if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
+  const fromHash = () => { if (location.hash === "#daily" && D.cregions) return play(...daily().pair); const two = location.hash.match(/^#(path|play)-(\w+)-(\w+)$/); if (two && D.cregions) { const [i, j] = [two[2], two[3]].map(s => A.findIndex(a => a.sp === s)); if (i < 0 || j < 0 || i === j) return; if (two[1] === "play") return play(i, j); if (st.view !== "collab") view("collab"); go(i); $("conn").value = A[j].name; connect(j); return; } if (location.hash === "#collabs" && D.cregions) { if (st.view !== "collab") view("collab"); return; } if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
 })();
 }
