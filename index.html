@@ -26,7 +26,7 @@
   <a href="https://zachzc3.github.io/" style="display:inline-flex;align-items:center;min-height:36px;padding:4px 8px;font-size:13px;line-height:1;color:inherit;opacity:.8;text-decoration:none;white-space:nowrap">← All projects</a>
 <h1>Music Map</h1>
   <nav aria-label="Views">
-    <button data-v="map" aria-pressed="true">Map</button><button data-v="time" aria-pressed="false">Timeline</button><button data-v="world" aria-pressed="false">World</button><button data-v="charts" aria-pressed="false">Biggest</button><button data-v="you" aria-pressed="false">For you</button>
+    <button data-v="map" aria-pressed="true">Map</button><button data-v="collab" aria-pressed="false">Collabs</button><button data-v="time" aria-pressed="false">Timeline</button><button data-v="world" aria-pressed="false">World</button><button data-v="charts" aria-pressed="false">Biggest</button><button data-v="you" aria-pressed="false">For you</button>
   </nav>
   <div class="find"><input id="q" type="search" placeholder="Find an artist" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hits" aria-label="Find an artist"><ul id="hits" role="listbox" hidden></ul></div>
   <button id="lucky">Surprise me</button>
@@ -37,8 +37,9 @@
   <label>Started <input id="y0" type="number" inputmode="numeric" aria-label="From year"> to <input id="y1" type="number" inputmode="numeric" aria-label="To year"></label>
   <label>Style <select id="genre"></select></label>
   <label>From <select id="country"></select></label>
-  <label>Size by <select id="size"><option value="total">Total streams</option><option value="listeners">Monthly listeners</option><option value="daily">Streams per day</option></select></label>
-  <label>Lines <select id="lines"><option value="both">Similar and collabs</option><option value="sim">Similar only</option><option value="col">Collabs only</option></select></label>
+  <label>Size by <select id="size"><option value="total">Total streams</option><option value="listeners">Monthly listeners</option><option value="daily">Streams per day</option><option value="partners">Artists worked with</option></select></label>
+  <label id="togwrap">Songs together <select id="together"><option value="1">Any</option><option value="2">2 or more</option><option value="3">3 or more</option><option value="5">5 or more</option><option value="10">10 or more</option></select></label>
+  <label id="linewrap">Lines <select id="lines"><option value="both">Similar and collabs</option><option value="sim">Similar only</option><option value="col">Collabs only</option></select></label>
   <label id="minewrap"><input id="mine" type="checkbox"> Only my artists</label>
   <button id="reset">Clear filters</button>
 </div>

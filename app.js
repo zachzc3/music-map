@@ -5,10 +5,10 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const fold = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/&/g, "and").replace(/^the /, "").replace(/[^\p{L}\p{N}]+/gu, "");
 const big = m => m == null ? "n/a" : m >= 1000 ? (m / 1000).toFixed(m >= 99950 ? 0 : 1) + "B" : m >= 1 ? m.toFixed(m >= 100 ? 0 : 1) + "M" : Math.max(1, Math.round(m * 1000)) + "K";
 const FAMS = ["Pop", "Rock and metal", "Hip-hop", "R&B and soul", "Country and folk", "Electronic", "Latin", "Jazz, classical, score", "Other"];
-const SIZE = { total: "total streams", listeners: "monthly listeners", daily: "streams a day" };
+const SIZE = { total: "total streams", listeners: "monthly listeners", daily: "streams a day", partners: "artists worked with" };
 const cv = $("c"), ctx = cv.getContext("2d");
-const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", mine: false, sel: -1, hover: -1, chart: "total", small: false, tab: "recs", range: "" };
-let D, A, songs, adj = [], fans = [], cam = { map: null, time: null }, laneH = 1, W = 0, H = 0, col = {}, raf = 0, yLo, yHi, regionTag = [], audio = new Audio(), playing = null;
+const st = { view: "map", fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", size: "total", lines: "both", together: 1, mine: false, sel: -1, hover: -1, chart: "total", small: false, tab: "recs", range: "" };
+let D, A, songs, adj = [], fans = [], cam = { map: null, time: null, collab: null }, laneH = 1, W = 0, H = 0, col = {}, raf = 0, yLo, yHi, regionTag = [], audio = new Audio(), playing = null;
 let mine = new Map();
 try { mine = new Map(JSON.parse(localStorage.mapMine || "[]")); } catch { /* storage unavailable */ }
 const save = () => { try { localStorage.mapMine = JSON.stringify([...mine]); } catch { /* storage unavailable */ } };
@@ -53,7 +53,8 @@ const passes = a => st.fams.has(a.fam) && (!st.genre || a.genres.includes(+st.ge
   && ((st.y0 == null && st.y1 == null) || (a.start && a.start >= (st.y0 ?? 0) && a.start <= (st.y1 ?? 9999))) && (!st.mine || has(a.sp));
 function refilter() {
   let n = 0; for (const a of A) n += a.on = passes(a);
-  $("count").textContent = `${n.toLocaleString()} of ${A.length.toLocaleString()} artists`;
+  if (st.view === "collab") { const all = A.filter(a => a.cx != null), on = all.filter(a => a.on && shown(a)).length, e = pairs.filter(drawn).length; $("count").textContent = `${on.toLocaleString()} of ${all.length.toLocaleString()} artists, ${e.toLocaleString()} ${e === 1 ? "pairing" : "pairings"}`; }
+  else $("count").textContent = `${n.toLocaleString()} of ${A.length.toLocaleString()} artists`;
   resize(); if (st.view === "charts") charts(); if (st.view === "you") forYou(); draw();
 }
 function resize() {
@@ -67,8 +68,11 @@ function theme() {
   const g = v => { p.style.color = `var(--${v})`; return getComputedStyle(p).color; };
   col = { bg: g("bg"), ink: g("ink"), mute: g("mute"), dim: g("dim"), line: g("line"), f: FAMS.map((_, i) => g("f" + i)) }; p.remove();
 }
-const XY = a => st.view === "time" ? [a.tx, a.ty] : [a.x, a.y];
-const shown = a => st.view !== "time" || a.start;
+const CANVAS = ["map", "collab", "time"];
+const XY = a => st.view === "time" ? [a.tx, a.ty] : st.view === "collab" ? [a.cx, a.cy] : [a.x, a.y];
+const shown = a => st.view === "time" ? a.start : st.view === "collab" ? a.cx != null && a.most >= st.together : true;
+let pairs = []; // collabs, most songs together first
+const drawn = c => c[2] >= st.together && A[c[0]].on && A[c[1]].on;
 function fit(only) {
   if (st.view === "time") { const s = Math.min(4, Math.max(1, (yHi - yLo) * 10 * (H - 80) / (W - 60) / laneH)); for (const a of A) a.ty = a.ty0 * s; }
   const l = A.filter(a => shown(a) && (!only || a.on)); if (!l.length) return;
@@ -84,8 +88,9 @@ function paint() {
   const dpr = devicePixelRatio || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = col.bg; ctx.fillRect(0, 0, W, H);
   const R = scaleR(v.k), focus = st.sel >= 0 ? st.sel : st.hover, near = focus >= 0 ? links(focus) : null;
   if (st.view === "time") axes(v);
-  const pos = a => { const [x, y] = XY(a); a.sx = x * v.k + v.x; a.sy = y * v.k + v.y; a.sr = a.r * R; return a.sx > -40 && a.sx < W + 40 && a.sy > -40 && a.sy < H + 40; };
+  const pos = a => { const [x, y] = XY(a); a.sx = x * v.k + v.x; a.sy = y * v.k + v.y; a.sr = a.r * R * (st.view === "collab" ? .62 : 1); return a.sx > -40 && a.sx < W + 40 && a.sy > -40 && a.sy < H + 40; };
   const vis = []; for (const a of A) if (shown(a) && pos(a)) vis.push(a);
+  if (st.view === "collab") web(v, !!near);
   for (const a of vis) if (!a.on) { ctx.fillStyle = col.dim; ctx.beginPath(); ctx.arc(a.sx, a.sy, Math.min(a.sr, 2), 0, 7); ctx.fill(); }
   ctx.lineWidth = 1;
   for (const a of vis) if (a.on) {
@@ -107,13 +112,24 @@ function paint() {
   }
   labels(vis, near, focus, v);
 }
+/* Every pairing as a line: coloured when both artists share a genre family, thicker for more songs. Zoomed out, only the strongest are drawn. */
+function web(v, faint) {
+  const cap = 7000 * Math.max(1, v.k / cam.base) ** 1.5, groups = new Map(); let n = 0;
+  for (const c of pairs) {
+    if (c[2] < st.together || n >= cap) break; if (!drawn(c)) continue; n++; const a = A[c[0]], b = A[c[1]];
+    if (Math.max(a.sx, b.sx) < 0 || Math.min(a.sx, b.sx) > W || Math.max(a.sy, b.sy) < 0 || Math.min(a.sy, b.sy) > H) continue;
+    const w = c[2] >= 10 ? 2 : c[2] >= 3 ? 1 : 0, id = (a.fam === b.fam ? a.fam : 9) * 3 + w; let p = groups.get(id); if (!p) groups.set(id, p = new Path2D()); p.moveTo(a.sx, a.sy); p.lineTo(b.sx, b.sy);
+  }
+  for (const [id, p] of groups) { const w = id % 3, f = Math.floor(id / 3); ctx.strokeStyle = f === 9 ? col.mute : col.f[f]; ctx.lineWidth = [.6, 1, 2][w]; ctx.globalAlpha = [.2, .32, .55][w] * (faint ? .25 : 1); ctx.stroke(p); }
+  ctx.globalAlpha = 1;
+}
 function labels(vis, near, focus, v) {
   const boxes = [], clash = b => boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
   ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round"; ctx.strokeStyle = col.bg;
   const put = (t, x, y, s, w, c, force) => { ctx.font = `${w} ${s}px Archivo, system-ui, sans-serif`; const m = ctx.measureText(t).width / 2 + 3, b = [x - m, y - s * .6, x + m, y + s * .6];
     if (!force && clash(b)) return; boxes.push(b); ctx.lineWidth = 4; ctx.strokeText(t, x, y); ctx.fillStyle = c; ctx.fillText(t, x, y); };
   if (focus >= 0 && shown(A[focus])) put(A[focus].name, A[focus].sx, A[focus].sy - Math.max(A[focus].sr, 3) - 13, 17, 800, col.ink, 1);
-  if (st.view === "map" && !near && v.k < cam.base * 3.2) for (const r of D.regions) put(r.name, r.x * v.k + v.x, r.y * v.k + v.y, Math.max(14, Math.min(22, 9 + Math.sqrt(r.n) * .75)), 800, col.ink);
+  if (st.view !== "time" && !near && v.k < cam.base * 3.2) for (const r of st.view === "collab" ? D.cregions : D.regions) put(r.name, r.x * v.k + v.x, r.y * v.k + v.y, Math.max(14, Math.min(22, 9 + Math.sqrt(r.n) * .75)), 800, col.ink);
   const pool = near ? [...near.keys()].map(i => A[i]).filter(a => a.on && shown(a)) : vis.filter(a => a.on);
   pool.sort((a, b) => b.r - a.r); const cap = near ? 60 : Math.min(220, 26 + 22 * v.k / cam.base);
   for (const a of pool.slice(0, cap)) { const inside = a.sr > 17 && a.name.length * 5.5 < a.sr * 2; put(a.name, a.sx, inside ? a.sy : a.sy + a.sr + 9, 13, 500, col.ink); }
@@ -125,6 +141,7 @@ function axes(v) {
 }
 function links(i) {
   const m = new Map();
+  if (st.view === "collab") { for (const e of adj[i]) if (e[1] >= st.together) m.set(e[0], { col: e }); return m; }
   if (st.lines !== "col") A[i].sim.forEach(([j, s]) => m.set(j, { sim: s }));
   if (st.lines !== "sim") adj[i].slice(0, 40).forEach(e => m.set(e[0], { ...m.get(e[0]), col: e }));
   return m;
@@ -156,7 +173,7 @@ cv.addEventListener("pointermove", e => {
   }
   if (e.pointerType === "touch") return;
   const h = pick(...p), t = $("tip"); cv.classList.toggle("hot", h >= 0); t.hidden = h < 0;
-  if (h >= 0) { const a = A[h]; t.innerHTML = `<b>${esc(a.name)}</b>${esc([D.genres[a.genres[0]], a.start && "from " + a.start].filter(Boolean).join(", "))}<br>${big(val(a))} ${SIZE[st.size]}`;
+  if (h >= 0) { const a = A[h]; t.innerHTML = `<b>${esc(a.name)}</b>${esc([D.genres[a.genres[0]], a.start && "from " + a.start].filter(Boolean).join(", "))}<br>${st.size === "partners" ? a.partners : big(val(a))} ${SIZE[st.size]}${st.view === "collab" && st.size !== "partners" ? `<br>${a.partners} ${SIZE.partners}` : ""}`;
     t.style.left = Math.min(p[0] + 14, W - 230) + "px"; t.style.top = Math.min(p[1] + 14, H - 90) + "px"; }
   if (h !== st.hover) { st.hover = h; draw(); }
 });
@@ -171,23 +188,24 @@ $("zoom").addEventListener("click", e => { const z = e.target.dataset.z; if (z) 
 const deezer = path => new Promise((ok, no) => { const n = "dz" + Math.random().toString(36).slice(2), s = document.createElement("script"); const end = f => v => { delete window[n]; s.remove(); f(v); };
   window[n] = end(v => v.error ? no(v.error) : ok(v)); s.onerror = end(no); s.src = `https://api.deezer.com/${path}${path.includes("?") ? "&" : "?"}output=jsonp&callback=${n}`; document.head.append(s); });
 const row = (a, small, v, bar) => `<li><button class="r" data-a="${a.i}"><i class="dot" style="--c:var(--f${a.fam})"></i><span class="n">${esc(a.name)}<small>${esc(small)}</small>${bar == null ? "" : `<i class="bar" style="--c:var(--f${a.fam});width:${Math.max(1, bar * 100)}%"></i>`}</span><span class="v">${esc(v)}</span></button></li>`;
-function close() { st.sel = -1; $("panel").hidden = true; audio.pause(); history.replaceState(null, "", location.pathname + location.search); draw(); }
-function go(i) { if (st.view !== "map" && st.view !== "time") view("map"); select(i); centre(i); }
+function close() { st.sel = -1; $("panel").hidden = true; audio.pause(); history.replaceState(null, "", location.pathname + location.search + (st.view === "collab" ? "#collabs" : "")); draw(); }
+function go(i) { if (!CANVAS.includes(st.view)) view("map"); if (st.view === "collab" && A[i].most < st.together && A[i].cx != null) { st.together = 1; $("together").value = 1; refilter(); } select(i); centre(i); }
 function centre(i) { const a = A[i], v = cam[st.view]; if (!shown(a)) return view("map"), centre(i); measure(); v.k = Math.max(v.k, cam.base * 3); const [x, y] = XY(a); v.x = W / 2 - x * v.k; v.y = (innerWidth <= 860 ? H * .2 : H / 2) - y * v.k; draw(); }
 function select(i) {
   st.sel = i; st.hover = -1; const a = A[i], p = $("panel"); audio.pause(); history.replaceState(null, "", "#" + a.sp);
   const sim = a.sim.slice(0, 10).map(([j, s]) => row(A[j], D.genres[A[j].genres[0]] || FAMS[A[j].fam], Math.round(s) + "% match")).join("");
   const gems = a.sim.map(([j]) => A[j]).filter(b => b.listeners && a.listeners && b.listeners < a.listeners / 3).sort((m, n) => m.listeners - n.listeners).slice(0, 4);
-  const co = adj[i].slice(0, 12).map(([j, n, m, t]) => row(A[j], t.join(", "), big(m))).join("");
+  const collab = st.view === "collab", co = (collab ? [...adj[i]].sort((p, q) => q[1] - p[1] || q[2] - p[2]).slice(0, 40) : adj[i].slice(0, 12)).map(([j, n, m, t]) => row(A[j], t.join(", ") + (collab && n > t.length ? ` and ${n - t.length} more` : ""), collab ? `${n} ${n === 1 ? "song" : "songs"}` : big(m))).join("");
+  const together = `<h3>${collab ? `Made songs with ${a.partners} ${a.partners === 1 ? "artist" : "artists"} here` : "Songs together, by streams"}</h3><ul class="rows">${co || '<li class="sub">None found with artists on this map.</li>'}</ul>`;
   p.innerHTML = `<div class="top"><div class="ph" style="--c:var(--f${a.fam})"></div><div><h2>${esc(a.name)}</h2><p class="sub">${esc([a.group ? "Group" : a.group === 0 ? "Solo artist" : "", a.country].filter(Boolean).join(", "))}</p><p class="sub">${a.start ? `Started around ${a.start}` : "Start year unknown"}${a.end ? `, ended ${a.end}` : ""}</p></div><button id="x" aria-label="Close">✕</button></div>
   <div class="tags">${a.genres.map(g => `<button data-g="${g}">${esc(D.genres[g])}</button>`).join("")}</div>
   <dl><div><dt>Total streams</dt><dd>${big(a.total)}</dd></div><div><dt>Monthly listeners</dt><dd>${big(a.listeners)}</dd></div><div><dt>Streams a day</dt><dd>${big(a.daily)}</dd></div></dl>
   <div class="acts"><button id="star" aria-pressed="${mine.has(a.sp)}">${mine.has(a.sp) ? "In my artists" : "Add to my artists"}</button><a target="_blank" rel="noopener" href="https://music.youtube.com/search?q=${encodeURIComponent(a.name)}">YouTube Music</a><a target="_blank" rel="noopener" href="https://open.spotify.com/artist/${a.sp}">Spotify</a></div>
-  <h3>Biggest songs</h3><ul class="rows" id="songs"><li class="sub">Loading…</li></ul>
+  ${collab ? together : ""}<h3>Biggest songs</h3><ul class="rows" id="songs"><li class="sub">Loading…</li></ul>
   ${a.members?.length ? `<h3>Connected members and groups</h3><ul class="rows">${a.members.map(j => row(A[j], A[j].group ? "Group" : "Member", "")).join("")}</ul>` : ""}
   <h3>Fans also play</h3><ul class="rows">${sim || '<li class="sub">Not enough listening data.</li>'}</ul>
   ${gems.length ? `<h3>Similar but less famous</h3><ul class="rows">${gems.map(b => row(b, D.genres[b.genres[0]] || "", big(b.listeners) + " a month")).join("")}</ul>` : ""}
-  <h3>Songs together, by streams</h3><ul class="rows">${co || '<li class="sub">None found with artists on this map.</li>'}</ul>
+  ${collab ? "" : together}
   <h3>How are they connected?</h3><input id="conn" list="names" placeholder="Another artist" aria-label="Connect to another artist"><div id="path"></div>`;
   p.hidden = false; p.scrollTop = 0; measure(); draw();
   songsFor(a);
@@ -274,10 +292,12 @@ const world = makeWorld({ el: $("list"), esc, big, fold, row, go: i => go(i), ar
 let index; const byName = t => index.get(fold(t)) ?? -1;
 function measure() { const b = $("stage").getBoundingClientRect(); if (!b.width) return; const dpr = devicePixelRatio || 1; if (W !== b.width || H !== b.height || cv.width !== Math.round(b.width * dpr)) { W = b.width; H = b.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); } }
 function view(v) {
-  st.view = v; const canvas = v === "map" || v === "time"; document.body.classList.toggle("nofilter", v === "world"); $("stage").hidden = !canvas; $("list").hidden = canvas;
+  const was = st.view; st.view = v; const canvas = CANVAS.includes(v); document.body.classList.toggle("collab", v === "collab"); document.body.classList.toggle("nofilter", v === "world"); $("stage").hidden = !canvas; $("list").hidden = canvas;
   document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v));
   if (!canvas) { $("panel").hidden = true; st.sel = -1; audio.pause(); if (v === "world") world.show(); else { world.leave(); v === "charts" ? charts() : forYou(); } $("list").scrollTop = 0; return; }
-  world.leave(); measure(); if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k; draw();
+  world.leave(); measure(); $("tip").hidden = true; st.hover = -1; if (!cam[v]) fit(); cam.base = cam[v].fit ??= cam[v].k;
+  if (was !== v && (was === "collab" || v === "collab")) { refilter(); if (st.sel >= 0) { if (shown(A[st.sel])) select(st.sel), centre(st.sel); else close(); } else history.replaceState(null, "", location.pathname + location.search + (v === "collab" ? "#collabs" : "")); }
+  draw();
 }
 document.querySelector("nav").addEventListener("click", e => e.target.dataset.v && view(e.target.dataset.v));
 $("ftoggle").onclick = () => { const o = $("filters").classList.toggle("open"); $("ftoggle").setAttribute("aria-expanded", o); };
@@ -289,9 +309,10 @@ $("fams").addEventListener("click", e => {
 });
 const famsUI = () => document.querySelectorAll("#fams button").forEach(b => b.setAttribute("aria-pressed", st.fams.has(+b.dataset.f)));
 for (const k of ["genre", "country", "size", "lines"]) $(k).onchange = e => { st[k] = e.target.value; refilter(); };
+$("together").onchange = e => { st.together = +e.target.value; if (st.sel >= 0 && !shown(A[st.sel])) close(); refilter(); };
 for (const k of ["y0", "y1"]) $(k).onchange = e => { const v = parseInt(e.target.value, 10); st[k] = v || null; refilter(); };
 $("mine").onchange = e => { st.mine = e.target.checked; refilter(); };
-$("reset").onclick = () => { Object.assign(st, { fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", mine: false }); for (const k of ["y0", "y1", "genre", "country"]) $(k).value = ""; $("mine").checked = false; famsUI(); refilter(); };
+$("reset").onclick = () => { Object.assign(st, { fams: new Set(FAMS.keys()), y0: null, y1: null, genre: "", country: "", mine: false, together: 1 }); $("together").value = 1; for (const k of ["y0", "y1", "genre", "country"]) $(k).value = ""; $("mine").checked = false; famsUI(); refilter(); };
 $("lucky").onclick = () => { const near = recs().slice(0, 300).map(r => r.a), l = near.length > 20 ? near : A.filter(a => a.on && !has(a.sp) && a.sim.length); if (l.length) go(l[Math.floor(Math.random() * l.length)].i); };
 let hit = 0;
 $("q").addEventListener("input", () => {
@@ -317,6 +338,8 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   if (places) for (const a of A) if (a.country in places.alias) a.country = places.alias[a.country]; // some sources give a city instead of a country
   index = new Map(); for (const a of [...A].sort((p, q) => (p.total || 0) - (q.total || 0))) index.set(a.key, a.i);
   adj = A.map(() => []); for (const [i, j, n, m, t] of D.collabs) { adj[i].push([j, n, m, t]); adj[j].push([i, n, m, t]); }
+  A.forEach((a, i) => { a.partners = adj[i].length; a.most = adj[i].reduce((m, e) => Math.max(m, e[1]), 0); }); pairs = [...D.collabs].sort((p, q) => q[2] - p[2] || q[3] - p[3]);
+  document.querySelector('nav [data-v="collab"]').hidden = !D.cregions;
   fans = A.map(a => a.sim.map(x => x[0])); A.forEach(a => a.sim.forEach(([j]) => { if (!fans[j].includes(a.i)) fans[j].push(a.i); }));
   if (!mine.size && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) try { const r = await fetch("mine.json"); if (r.ok) { const m = await r.json(); mine = new Map(Object.entries(m)); } } catch { /* optional private file */ }
   countHist(); if (hist) st.tab = "songs";
@@ -326,9 +349,9 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && st.sel >= 
   $("country").innerHTML = '<option value="">Anywhere</option>' + cnt(a => [a.country]).sort((p, q) => q[1] - p[1]).map(([c, n]) => `<option value="${esc(c)}">${esc(c)} (${n})</option>`).join("");
   const dl = document.createElement("datalist"); dl.id = "names"; dl.innerHTML = A.slice().sort((p, q) => (q.total || 0) - (p.total || 0)).map(a => `<option value="${esc(a.name)}">`).join(""); document.body.append(dl);
   $("load").hidden = true; measure(); cam.baseR = Math.min(1, Math.max(.5, Math.min(W, H) / 800)); cam.base = 1; refilter(); fit(); view("map");
-  const ro = new ResizeObserver(() => { const w = W, h = H; measure(); if (st.view === "map" || st.view === "time") { const v = cam[st.view]; v.x += (W - w) / 2; v.y += (H - h) / 2; paint(); } }); ro.observe($("stage"));
+  const ro = new ResizeObserver(() => { const w = W, h = H; measure(); if (CANVAS.includes(st.view)) { const v = cam[st.view]; v.x += (W - w) / 2; v.y += (H - h) / 2; paint(); } }); ro.observe($("stage"));
   const re = () => { theme(); draw(); }; matchMedia("(prefers-color-scheme:dark)").addEventListener("change", re);
   document.fonts?.ready.then(draw);
-  const fromHash = () => { if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
+  const fromHash = () => { if (location.hash === "#collabs" && D.cregions) { if (st.view !== "collab") view("collab"); return; } if (/^#world(-|$)/.test(location.hash) && places) { world.open(location.hash.slice(7)); if (st.view !== "world") view("world"); return; } const i = A.findIndex(a => a.sp === location.hash.slice(1)); if (i >= 0 && i !== st.sel) go(i); }; addEventListener("hashchange", fromHash); fromHash();
 })();
 }

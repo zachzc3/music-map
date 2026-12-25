@@ -3,6 +3,7 @@
 A map of thousands of artists. Artists sit near each other when the same people listen to both.
 
 - **Map:** colour is the genre family, size is Spotify streams (or monthly listeners, or streams a day). Click an artist for songs with 30-second previews, similar artists, less famous similar artists, collaborations, band members, and the chain of shared songs to any other artist.
+- **Collabs:** the same artists placed by who they make songs with. Every line is a pair who share a song: thicker for more songs, coloured when both are in the same genre family. Click an artist to see everyone they have worked with, or keep only pairs with several songs together. `#collabs` links straight to it.
 - **Timeline:** the same artists by the year they started, one lane per genre family.
 - **World:** artists by region and country, plus waves such as the British Invasion and K-pop with arrows for where each started and landed. Drag or play the year to watch them come and go. `#world-kpop` links straight to a wave.
 - **Biggest:** rankings by streams, listeners, collaborations and number of collaborators, within any genre, year range or country.
@@ -20,4 +21,4 @@ Start years are approximate. An artist with no genre tags takes the colour of it
 The waves in `waves.json` are written by hand: edit the dates, places, text and artists there, then run `build/world.py` to check every name. Write `Name@Country` when two artists share a name; `also` is for artists who are not on the map. Country outlines: [Natural Earth](https://www.naturalearthdata.com/).
 
 ## Rebuild
-`build/fetch.py`, `fetch_mb.py`, `fetch.py` again, `fetch_deezer.py`, `fetch_outer.py <library.xlsx>`, then `build.py`, then `world.py <ne_50m_admin_0_countries.geojson>`. Needs `numpy`, `igraph` and `openpyxl`. `make_mine.py <library.xlsx>` writes `mine.json`, a private file that is not committed and marks your own artists when you run the site locally.
+`build/fetch.py`, `fetch_mb.py`, `fetch.py` again, `fetch_deezer.py`, `fetch_outer.py <library.xlsx>`, then `build.py`, then `collabs.py` (adds the Collabs layout to `data.json`), then `world.py <ne_50m_admin_0_countries.geojson>`. Needs `numpy`, `igraph` and `openpyxl`. `make_mine.py <library.xlsx>` writes `mine.json`, a private file that is not committed and marks your own artists when you run the site locally.
